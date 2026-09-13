@@ -1,0 +1,16 @@
+# Secrets — never send to EAS
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# Local only
+node_modules/
+.expo/
+dist/
+web-build/
+android/
+ios/
+*.jks
+*.p12
+*.key

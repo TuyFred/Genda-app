@@ -1,0 +1,17 @@
+{
+  "name": "kigalimoto",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GENDA — Safe. Fast. Nearby. Moto rides for Rwanda",
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "backend": "npm --prefix backend run dev",
+    "frontend": "npm --prefix frontend run dev",
+    "seed": "npm --prefix backend run seed",
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "host:pack": "powershell -ExecutionPolicy Bypass -File deploy/pack-cpanel.ps1",
+    "host:pack:web": "powershell -ExecutionPolicy Bypass -File deploy/pack-cpanel.ps1 -IncludeWeb",
+    "host:web": "powershell -ExecutionPolicy Bypass -File deploy/export-web.ps1",
+    "host:all": "npm run host:web && npm run host:pack:web"
+  }
+}

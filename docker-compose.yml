@@ -1,0 +1,68 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-genda_change_this_root}
+      MYSQL_DATABASE: ${DB_NAME:-kigalimoto}
+      MYSQL_USER: ${DB_USER:-genda}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-genda_change_this}
+    volumes:
+      - genda_mysql:/var/lib/mysql
+      - ./backend/sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-u', 'root', '-p${MYSQL_ROOT_PASSWORD:-genda_change_this_root}']
+      interval: 8s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 4000
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: ${DB_USER:-genda}
+      DB_PASSWORD: ${DB_PASSWORD:-genda_change_this}
+      DB_NAME: ${DB_NAME:-kigalimoto}
+      JWT_SECRET: ${JWT_SECRET:-change_me_to_a_long_random_secret}
+      JWT_EXPIRES_IN: 7d
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      SEED_ON_START: ${SEED_ON_START:-1}
+      PAYMENT_MOMO_NUMBER: ${PAYMENT_MOMO_NUMBER:-0780000000}
+      PAYMENT_MOMO_NAME: ${PAYMENT_MOMO_NAME:-GENDA Subscriptions}
+      PAYMENT_INSTRUCTIONS: ${PAYMENT_INSTRUCTIONS:-Pay 2000 RWF via MoMo, then upload the screenshot.}
+    volumes:
+      - genda_uploads:/app/uploads
+    ports:
+      - '4000:4000'
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - genda_caddy_data:/data
+      - genda_caddy_config:/config
+
+volumes:
+  genda_mysql:
+  genda_uploads:
+  genda_caddy_data:
+  genda_caddy_config:

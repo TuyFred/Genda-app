@@ -1,0 +1,15 @@
+﻿GOOD NEWS: App JS is working (web_js:true).
+
+Font icons 404 — upload fonts next:
+
+1. File Manager → Genda-app/public/
+2. Upload deploy\genda-fonts-ONLY.zip
+3. Extract INSIDE public/  → creates public/fonts/*.ttf
+4. Upload new src/server.js via full zip OR replace:
+   deploy\genda-cpanel-api.zip into Genda-app (keep .env + uploads)
+5. Restart Node
+6. Hard refresh (Ctrl+Shift+R)
+
+Optional images: deploy\genda-assets-ONLY.zip → extract into public/
+
+Check health: public/fonts exists:true

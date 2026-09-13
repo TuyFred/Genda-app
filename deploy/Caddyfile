@@ -1,0 +1,5 @@
+{$DOMAIN:localhost} {
+	encode gzip
+	# API + Socket.IO + optional static web from the Node app
+	reverse_proxy api:4000
+}

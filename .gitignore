@@ -1,0 +1,33 @@
+node_modules/
+.env
+.env.*
+!.env.example
+!.env.*.example
+.env.cpanel
+.env.hosting-backup
+*.log
+.DS_Store
+dist/
+.expo/
+web-build/
+coverage/
+backend/uploads/
+deploy/.pack-staging/
+deploy/cpanel-upload/
+# Built deploy zips (regenerate with npm run host:all)
+deploy/*.zip
+# Built web assets (regenerate with npm run host:web)
+backend/public/index.html
+backend/public/favicon.ico
+backend/public/metadata.json
+backend/public/_expo/
+backend/public/expo/
+backend/public/assets/
+backend/public/.htaccess
+backend/public/genda-app.js
+backend/public/fonts/
+backend/public/images/
+deploy/web-public/**
+!deploy/web-public/README.md
+!backend/public/qr.html
+!backend/public/brand/

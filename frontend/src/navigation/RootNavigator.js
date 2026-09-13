@@ -1,0 +1,353 @@
+import React from 'react';
+import { View, StyleSheet, Platform } from 'react-native';
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { Colors } from '../constants/brand';
+import { navigationRef } from './navigationRef';
+import { useWebLayout } from '../hooks/useWebLayout';
+import WebSideNav from '../components/web/WebSideNav';
+
+import LandingHomeScreen from '../screens/LandingHomeScreen';
+import LoginScreen from '../screens/LoginScreen';
+import RegisterScreen from '../screens/RegisterScreen';
+import HomeMapScreen from '../screens/HomeMapScreen';
+import BookRideScreen from '../screens/BookRideScreen';
+import TrackRideScreen from '../screens/TrackRideScreen';
+import HistoryScreen from '../screens/HistoryScreen';
+import ProfileScreen from '../screens/ProfileScreen';
+import SendPackageScreen from '../screens/SendPackageScreen';
+import RiderDashboardScreen from '../screens/RiderDashboardScreen';
+import SupportScreen from '../screens/SupportScreen';
+import NotificationsScreen from '../screens/NotificationsScreen';
+import AdminDashboardScreen from '../screens/AdminDashboardScreen';
+import RiderSubscribeScreen from '../screens/RiderSubscribeScreen';
+import RiderDocumentsScreen from '../screens/RiderDocumentsScreen';
+import VerifyEmailScreen from '../screens/VerifyEmailScreen';
+
+const Stack = createNativeStackNavigator();
+const Tab = createBottomTabNavigator();
+
+function TabIcon({ name, focused }) {
+  return (
+    <View
+      style={{
+        width: 42,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: focused ? Colors.primarySoft : 'transparent',
+      }}
+    >
+      <MaterialCommunityIcons
+        name={name}
+        size={focused ? 24 : 22}
+        color={focused ? Colors.primary : Colors.muted}
+      />
+    </View>
+  );
+}
+
+function useTabBarStyle() {
+  const { showSideNav } = useWebLayout();
+  if (showSideNav) {
+    return { display: 'none', height: 0 };
+  }
+  return {
+    height: Platform.OS === 'ios' ? 78 : 64,
+    paddingBottom: Platform.OS === 'ios' ? 18 : 8,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    backgroundColor: Colors.surface,
+    elevation: 12,
+    shadowColor: '#0C0E16',
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: -4 },
+  };
+}
+
+function PassengerTabs() {
+  const { t } = useLanguage();
+  const { showSideNav } = useWebLayout();
+  const tabBarStyle = useTabBarStyle();
+
+  return (
+    <View style={[styles.shell, showSideNav && styles.shellDesktop]}>
+      {showSideNav ? <WebSideNav mode="passenger" /> : null}
+      <View style={styles.main}>
+        <Tab.Navigator
+          screenOptions={{
+            headerShown: false,
+            tabBarStyle,
+            tabBarActiveTintColor: Colors.primary,
+            tabBarInactiveTintColor: Colors.muted,
+            tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
+          }}
+        >
+          <Tab.Screen
+            name="Home"
+            component={LandingHomeScreen}
+            options={{
+              title: t('home'),
+              tabBarIcon: ({ focused }) => <TabIcon name="home-variant" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="FindRide"
+            component={HomeMapScreen}
+            options={{
+              title: t('map'),
+              tabBarIcon: ({ focused }) => <TabIcon name="map" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="BookRideTab"
+            component={BookRideScreen}
+            options={{
+              title: t('book'),
+              tabBarIcon: ({ focused }) => <TabIcon name="motorbike" focused={focused} />,
+            }}
+            listeners={({ navigation }) => ({
+              tabPress: (e) => {
+                e.preventDefault();
+                navigation.navigate('BookRide');
+              },
+            })}
+          />
+          <Tab.Screen
+            name="History"
+            component={HistoryScreen}
+            options={{
+              title: t('rides'),
+              tabBarIcon: ({ focused }) => <TabIcon name="clock-outline" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="Profile"
+            component={ProfileScreen}
+            options={{
+              title: t('profile'),
+              tabBarIcon: ({ focused }) => <TabIcon name="account-circle" focused={focused} />,
+            }}
+          />
+        </Tab.Navigator>
+      </View>
+    </View>
+  );
+}
+
+function RiderTabs() {
+  const { t } = useLanguage();
+  const { showSideNav } = useWebLayout();
+  const tabBarStyle = useTabBarStyle();
+
+  return (
+    <View style={[styles.shell, showSideNav && styles.shellDesktop]}>
+      {showSideNav ? <WebSideNav mode="rider" /> : null}
+      <View style={styles.main}>
+        <Tab.Navigator
+          screenOptions={{
+            headerShown: false,
+            tabBarStyle,
+            tabBarActiveTintColor: Colors.primary,
+            tabBarInactiveTintColor: Colors.muted,
+            tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
+          }}
+        >
+          <Tab.Screen
+            name="Duty"
+            component={RiderDashboardScreen}
+            options={{
+              title: t('incomingRequests'),
+              tabBarIcon: ({ focused }) => <TabIcon name="motorbike" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="FindRide"
+            component={HomeMapScreen}
+            options={{
+              title: t('map'),
+              tabBarIcon: ({ focused }) => <TabIcon name="map" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="BookRideTab"
+            component={BookRideScreen}
+            options={{
+              title: t('book'),
+              tabBarIcon: ({ focused }) => <TabIcon name="map-marker-path" focused={focused} />,
+            }}
+            listeners={({ navigation }) => ({
+              tabPress: (e) => {
+                e.preventDefault();
+                navigation.navigate('BookRide');
+              },
+            })}
+          />
+          <Tab.Screen
+            name="History"
+            component={HistoryScreen}
+            options={{
+              title: t('rides'),
+              tabBarIcon: ({ focused }) => <TabIcon name="clock-outline" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="Profile"
+            component={ProfileScreen}
+            options={{
+              title: t('profile'),
+              tabBarIcon: ({ focused }) => <TabIcon name="account-circle" focused={focused} />,
+            }}
+          />
+        </Tab.Navigator>
+      </View>
+    </View>
+  );
+}
+
+function buildLinking() {
+  const origin =
+    Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : '';
+  return {
+    prefixes: [origin, 'https://api.gnitafrica.com', 'https://www.gnitafrica.com', 'genda://'].filter(Boolean),
+    config: {
+      screens: {
+        Landing: '',
+        Login: 'login',
+        Register: 'register',
+        VerifyEmail: 'verify-email',
+        Support: 'support',
+        Notifications: 'notifications',
+        Main: {
+          path: 'app',
+          screens: {
+            Home: 'home',
+            FindRide: 'map',
+            BookRideTab: 'book-tab',
+            Duty: 'duty',
+            History: 'history',
+            Profile: 'profile',
+          },
+        },
+        BookRide: 'book',
+        TrackRide: 'track/:id?',
+        SendPackage: 'package',
+        AdminDashboard: 'admin',
+        RiderSubscribe: 'rider/subscribe',
+        RiderDocuments: 'rider/documents',
+      },
+    },
+  };
+}
+
+export default function RootNavigator() {
+  const { user, pendingVerify } = useAuth();
+  const { t } = useLanguage();
+  const linking = React.useMemo(() => buildLinking(), []);
+
+  return (
+    <NavigationContainer ref={navigationRef} linking={linking} documentTitle={{
+      enabled: Platform.OS === 'web',
+      formatter: (options, route) =>
+        options?.title ? `${options.title} · GENDA` : 'GENDA — Safe. Fast. Nearby.',
+    }}>
+      <Stack.Navigator
+        key={user ? `auth-${user.id}-${user.role}` : pendingVerify ? 'verify' : 'guest'}
+        screenOptions={{ headerShown: false }}
+      >
+        {pendingVerify && !user ? (
+          <Stack.Screen name="VerifyEmail" component={VerifyEmailScreen} />
+        ) : !user ? (
+          <>
+            <Stack.Screen name="Landing" component={LandingHomeScreen} />
+            <Stack.Screen
+              name="Login"
+              component={LoginScreen}
+              options={{ title: t('login') || 'Sign in' }}
+            />
+            <Stack.Screen
+              name="Register"
+              component={RegisterScreen}
+              options={{ headerShown: true, title: t('createAccount') }}
+            />
+            <Stack.Screen name="Support" component={SupportScreen} />
+            <Stack.Screen name="Notifications" component={NotificationsScreen} />
+          </>
+        ) : (
+          <>
+            <Stack.Screen
+              name="Main"
+              component={user.role === 'rider' ? RiderTabs : PassengerTabs}
+            />
+            <Stack.Screen
+              name="BookRide"
+              component={BookRideScreen}
+              options={{
+                headerShown: false,
+                title: t('bookAMoto'),
+              }}
+            />
+            <Stack.Screen
+              name="TrackRide"
+              component={TrackRideScreen}
+              options={{
+                headerShown: false,
+                title: t('liveTracking'),
+              }}
+            />
+            <Stack.Screen
+              name="SendPackage"
+              component={SendPackageScreen}
+              options={{
+                headerShown: true,
+                title: t('sendPackage'),
+                headerTintColor: Colors.primary,
+              }}
+            />
+            <Stack.Screen name="Support" component={SupportScreen} />
+            <Stack.Screen name="Notifications" component={NotificationsScreen} />
+            <Stack.Screen
+              name="AdminDashboard"
+              component={AdminDashboardScreen}
+              options={{ title: 'Admin' }}
+            />
+            <Stack.Screen
+              name="RiderSubscribe"
+              component={RiderSubscribeScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="RiderDocuments"
+              component={RiderDocumentsScreen}
+              options={{ headerShown: false }}
+            />
+          </>
+        )}
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  shell: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  shellDesktop: {
+    flexDirection: 'row',
+    width: '100%',
+    ...(Platform.OS === 'web' ? { height: '100%', minHeight: '100vh' } : null),
+  },
+  main: {
+    flex: 1,
+    minWidth: 0,
+    ...(Platform.OS === 'web' ? { minHeight: 0 } : null),
+  },
+});

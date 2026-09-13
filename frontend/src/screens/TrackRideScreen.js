@@ -1,0 +1,1615 @@
+import React, { useEffect, useState, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Alert,
+  TextInput,
+  ScrollView,
+  ActivityIndicator,
+  Platform,
+  Linking,
+} from 'react-native';
+import MapView, { Marker, Polyline } from '../components/MapView';
+import PoiLayer from '../components/PoiLayer';
+import PlaceDetailsCard from '../components/PlaceDetailsCard';
+import useNearbyPlaces from '../hooks/useNearbyPlaces';
+import * as Location from 'expo-location';
+import { rideApi, mapsApi } from '../services/api';
+import NearbyRiderCard from '../components/NearbyRiderCard';
+import RiderPreviewPanel from '../components/RiderPreviewPanel';
+import RideOfferStatus from '../components/RideOfferStatus';
+import { getSocket } from '../services/socket';
+import { Colors } from '../constants/brand';
+import { STREET_DELTA, MapColors, Radius, Button, elevation } from '../constants/theme';
+import ScreenLoader from '../components/ScreenLoader';
+import { useToast } from '../context/ToastContext';
+import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
+import { useRideEvent } from '../context/RideEventContext';
+import { rideStatusLabel, rideStatusColor } from '../utils/rideStatus';
+import { ensurePhoneGps, watchPhoneGps, regionFromCoords } from '../utils/gps';
+import { openGoogleMapsRoute } from '../utils/navigation';
+import RideContactCard from '../components/RideContactCard';
+import TripRoutePopup from '../components/TripRoutePopup';
+import { haversineKm } from '../utils/fare';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useWebLayout } from '../hooks/useWebLayout';
+import { FontAwesome5 } from '@expo/vector-icons';
+const ARRIVE_METERS = 120;
+
+function parsePlace(value, fallbackName) {
+  if (value && typeof value === 'object' && (value.name || value.label || value.cell || value.sector)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {
+      /* plain address */
+    }
+    return { name: value, label: value };
+  }
+  if (fallbackName) return { name: fallbackName, label: fallbackName };
+  return null;
+}
+
+function parseExcluded(ride) {
+  try {
+    const raw = ride?.excluded_rider_ids;
+    if (!raw) return [];
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Array.isArray(arr) ? arr.map(Number).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Normalize DB / API polylines to { latitude, longitude }[]. */
+function normalizeRouteCoords(raw) {
+  if (!raw) return [];
+  let arr = raw;
+  if (typeof raw === 'string') {
+    try {
+      arr = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map((p) => {
+      if (Array.isArray(p) && p.length >= 2) {
+        return { latitude: Number(p[0]), longitude: Number(p[1]) };
+      }
+      return {
+        latitude: Number(p?.latitude ?? p?.lat),
+        longitude: Number(p?.longitude ?? p?.lng),
+      };
+    })
+    .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
+}
+
+export default function TrackRideScreen({ route, navigation }) {
+  const { rideId, viewOnly = false } = route.params || {};
+  const { t } = useLanguage();
+  const { user, rider } = useAuth();
+  const { showRideEvent } = useRideEvent();
+  const { showToast } = useToast();
+  const insets = useSafeAreaInsets();
+  const { isDesktop } = useWebLayout();
+  const [ride, setRide] = useState(null);
+  const [riderLoc, setRiderLoc] = useState(null);
+  const [passengerLoc, setPassengerLoc] = useState(null);
+  const [routeCoords, setRouteCoords] = useState([]);
+  const [liveEta, setLiveEta] = useState(null);
+  const [liveKm, setLiveKm] = useState(null);
+  const [score, setScore] = useState(0);
+  const [comment, setComment] = useState('');
+  const [rated, setRated] = useState(false);
+  const [myLoc, setMyLoc] = useState(null);
+  const [nearDest, setNearDest] = useState(false);
+  const [nearPickup, setNearPickup] = useState(false);
+  const [askLived, setAskLived] = useState(false);
+  const [arrivedYes, setArrivedYes] = useState(null);
+  const [trail, setTrail] = useState([]);
+  const [selectedPoi, setSelectedPoi] = useState(null);
+  const [nearbyRiders, setNearbyRiders] = useState([]);
+  const [previewRider, setPreviewRider] = useState(null);
+  const [offerCountdown, setOfferCountdown] = useState(null);
+  const [searchCountdown, setSearchCountdown] = useState(null);
+  const [offering, setOffering] = useState(false);
+  const [offerNotice, setOfferNotice] = useState(null);
+  const [choosingAnother, setChoosingAnother] = useState(false);
+  const [showAcceptedHero, setShowAcceptedHero] = useState(true);
+  const [followRider, setFollowRider] = useState(!viewOnly);
+  const arrivedPrompted = useRef(false);
+  const destReachedAlerted = useRef(false);
+  const pickupReachedAlerted = useRef(false);
+  const mapRef = useRef(null);
+  const rideRef = useRef(null);
+  const lastOfferedRiderName = useRef(null);
+  const expireTriggered = useRef(false);
+  const lastRouteAt = useRef(0);
+  const fittedKey = useRef('');
+  const historyFitted = useRef('');
+  // Trip role (not account role) — riders can also book as passengers
+  const isTripPassenger = !!ride && Number(ride.passenger_id) === Number(user?.id);
+  const isTripRider =
+    !!ride && !!rider?.id && Number(ride.rider_id) === Number(rider.id);
+  const isRider = isTripRider;
+  // Must be declared before any useEffect that lists it in deps (avoids TDZ / "before initialization")
+  const isActive = ['requested', 'accepted', 'rider_arrived', 'in_progress'].includes(ride?.status);
+
+  const loadRoute = async (from, to) => {
+    if (!from || !to) return;
+    try {
+      const { data } = await mapsApi.directions(
+        from.latitude,
+        from.longitude,
+        to.latitude,
+        to.longitude
+      );
+      const route = data?.data?.route;
+      const poly = route?.polyline;
+      if (poly?.length) setRouteCoords(poly);
+      else setRouteCoords([from, to]);
+      if (route?.durationSeconds) setLiveEta(route.durationSeconds);
+      if (route?.distanceKm != null) setLiveKm(route.distanceKm);
+    } catch {
+      setRouteCoords([from, to]);
+    }
+  };
+
+  const loadNearbyForSearch = async (r) => {
+    if (!r?.pickup_lat || !r?.dropoff_lat) return;
+    try {
+      const { data } = await rideApi.estimate({
+        pickup_lat: Number(r.pickup_lat),
+        pickup_lng: Number(r.pickup_lng),
+        dropoff_lat: Number(r.dropoff_lat),
+        dropoff_lng: Number(r.dropoff_lng),
+        exclude_rider_ids: parseExcluded(r),
+      });
+      setNearbyRiders(data.data?.nearby_riders || []);
+    } catch {
+      setNearbyRiders([]);
+    }
+  };
+
+  const load = async () => {
+    try {
+      const { data } = await rideApi.get(rideId);
+      const r = data.data.ride;
+      setRide(r);
+      rideRef.current = r;
+      if (r.rider_name) lastOfferedRiderName.current = r.rider_name;
+      if (r.rider_id) expireTriggered.current = false;
+
+      // After 10 min timeout (or decline), server clears rider_id — show choose-another screen
+      if (r.status === 'requested' && !r.rider_id) {
+        const status = String(r.offer_status || '');
+        if (status === 'expired' || status === 'declined') {
+          setOfferNotice({
+            type: status === 'declined' ? 'declined' : 'expired',
+            name: lastOfferedRiderName.current || t('rider'),
+          });
+          setChoosingAnother(false);
+        }
+      }
+
+      if (r.already_rated || r.my_rating) {
+        setRated(true);
+        if (r.my_rating?.score) setScore(Number(r.my_rating.score));
+      }
+      if (r.status === 'requested' && !r.rider_id) {
+        await loadNearbyForSearch(r);
+      } else {
+        setNearbyRiders([]);
+        setPreviewRider(null);
+      }
+      if (r.arrived_confirmed != null) {
+        setArrivedYes(Number(r.arrived_confirmed) === 1);
+        arrivedPrompted.current = true;
+        setAskLived(false);
+      }
+      if (r.rider_lat) {
+        setRiderLoc({
+          latitude: Number(r.rider_lat),
+          longitude: Number(r.rider_lng),
+        });
+      }
+      if (r.passenger_lat) {
+        setPassengerLoc({
+          latitude: Number(r.passenger_lat),
+          longitude: Number(r.passenger_lng),
+        });
+      }
+      const saved = normalizeRouteCoords(r.route_coordinates);
+      if (saved.length > 1) {
+        setRouteCoords(saved);
+      } else if (
+        Number.isFinite(Number(r.pickup_lat)) &&
+        Number.isFinite(Number(r.dropoff_lat))
+      ) {
+        // History / trips without saved polyline — load real road geometry
+        await loadRoute(
+          { latitude: Number(r.pickup_lat), longitude: Number(r.pickup_lng) },
+          { latitude: Number(r.dropoff_lat), longitude: Number(r.dropoff_lng) }
+        );
+      }
+    } catch (err) {
+      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    const socket = getSocket();
+    socket.emit('join:ride', rideId);
+
+    const onRideLocation = (payload) => {
+      if (String(payload.ride_id) === String(rideId)) {
+        setRiderLoc({ latitude: Number(payload.lat), longitude: Number(payload.lng) });
+      }
+    };
+    const onRiderLocation = (payload) => {
+      const current = rideRef.current;
+      const matchRide = payload.ride_id && String(payload.ride_id) === String(rideId);
+      const matchRider =
+        current?.rider_id && String(payload.rider_id) === String(current.rider_id);
+      if (matchRide || matchRider) {
+        setRiderLoc({ latitude: Number(payload.lat), longitude: Number(payload.lng) });
+      }
+    };
+    const onPassengerLocation = (payload) => {
+      if (String(payload.ride_id) === String(rideId)) {
+        setPassengerLoc({ latitude: Number(payload.lat), longitude: Number(payload.lng) });
+      }
+    };
+    const onRideUpdated = (updated) => {
+      if (String(updated.id) === String(rideId)) {
+        if (updated.offer_event === 'declined') {
+          setOfferNotice({ type: 'declined', name: updated.offer_rider_name });
+          setChoosingAnother(false);
+        } else if (updated.offer_event === 'expired') {
+          setOfferNotice({ type: 'expired', name: updated.offer_rider_name });
+          setChoosingAnother(false);
+        }
+        if (updated.status === 'accepted') {
+          setShowAcceptedHero(true);
+          setOfferNotice(null);
+        }
+        load();
+      }
+    };
+    const onOfferDeclined = (payload) => {
+      if (String(payload?.ride_id) === String(rideId)) {
+        setOfferNotice({ type: 'declined', name: payload.rider_name });
+        setChoosingAnother(false);
+        load();
+      }
+    };
+    const onOfferExpired = (payload) => {
+      if (String(payload?.ride_id) === String(rideId)) {
+        setOfferNotice({ type: 'expired', name: payload.rider_name });
+        setChoosingAnother(false);
+        load();
+      }
+    };
+
+    socket.on('ride:location', onRideLocation);
+    socket.on('rider:location', onRiderLocation);
+    socket.on('passenger:location', onPassengerLocation);
+    socket.on('ride:updated', onRideUpdated);
+    socket.on('ride:offer_declined', onOfferDeclined);
+    socket.on('ride:offer_expired', onOfferExpired);
+    const interval = setInterval(load, 2500);
+    let locWatch = null;
+    (async () => {
+      const gate = await ensurePhoneGps();
+      if (!gate.ok) return;
+      locWatch = await watchPhoneGps(
+        (coords) => {
+          setMyLoc(coords);
+          const sock = getSocket();
+          const current = rideRef.current;
+          const asTripRider =
+            current &&
+            rider?.id &&
+            Number(current.rider_id) === Number(rider.id);
+          const asTripPassenger =
+            current && Number(current.passenger_id) === Number(user?.id);
+
+          if (asTripRider) {
+            setRiderLoc(coords);
+            if (sock.connected) {
+              sock.emit('rider:location', {
+                rider_id: rider.id,
+                ride_id: rideId,
+                lat: coords.latitude,
+                lng: coords.longitude,
+              });
+            }
+          } else if (asTripPassenger || (!current && user?.role === 'passenger')) {
+            setPassengerLoc(coords);
+            rideApi.ping(rideId, { lat: coords.latitude, lng: coords.longitude }).catch(() => {});
+            if (sock.connected) {
+              sock.emit('passenger:location', {
+                ride_id: rideId,
+                lat: coords.latitude,
+                lng: coords.longitude,
+              });
+            }
+          }
+        },
+        {
+          timeInterval: 2000,
+          distanceInterval: 5,
+        }
+      );
+    })();
+    return () => {
+      socket.off('ride:location', onRideLocation);
+      socket.off('rider:location', onRiderLocation);
+      socket.off('passenger:location', onPassengerLocation);
+      socket.off('ride:updated', onRideUpdated);
+      socket.off('ride:offer_declined', onOfferDeclined);
+      socket.off('ride:offer_expired', onOfferExpired);
+      clearInterval(interval);
+      if (locWatch) locWatch.remove();
+    };
+  }, [rideId, user?.id, user?.role, rider?.id]);
+
+  useEffect(() => {
+    if (!ride?.offer_expires_at || ride.status !== 'requested' || !ride.rider_id) {
+      setOfferCountdown(null);
+      return undefined;
+    }
+    const tick = () => {
+      const left = Math.max(
+        0,
+        Math.floor((new Date(ride.offer_expires_at).getTime() - Date.now()) / 1000)
+      );
+      setOfferCountdown(left);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [ride?.offer_expires_at, ride?.status, ride?.rider_id]);
+
+  // When the 10-minute countdown hits 0, show "No response" and ask to pick another rider
+  useEffect(() => {
+    if (!isTripPassenger) return undefined;
+    if (offerCountdown !== 0) return undefined;
+    if (!ride || ride.status !== 'requested' || !ride.rider_id) return undefined;
+    if (expireTriggered.current) return undefined;
+    expireTriggered.current = true;
+    const name = ride.rider_name || lastOfferedRiderName.current || t('rider');
+    lastOfferedRiderName.current = name;
+    setOfferNotice({ type: 'expired', name });
+    setChoosingAnother(false);
+    showToast?.(t('noResponseBody', { name }), 'warning');
+    rideApi
+      .checkOffer(rideId)
+      .then(() => load())
+      .catch(() => load());
+    return undefined;
+  }, [offerCountdown, ride?.id, ride?.status, ride?.rider_id, isTripPassenger, rideId, t, showToast]);
+
+  useEffect(() => {
+    if (!ride?.search_expires_at || ride.status !== 'requested') {
+      setSearchCountdown(null);
+      return undefined;
+    }
+    const tick = () => {
+      const left = Math.max(
+        0,
+        Math.floor((new Date(ride.search_expires_at).getTime() - Date.now()) / 1000)
+      );
+      setSearchCountdown(left);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [ride?.search_expires_at, ride?.status]);
+
+  useEffect(() => {
+    if (!ride || ride.status !== 'requested') return undefined;
+    const socket = getSocket();
+    const onLoc = (p) => {
+      if (!p?.rider_id || p.lat == null) return;
+      setNearbyRiders((prev) => {
+        const idx = prev.findIndex((r) => String(r.rider_id) === String(p.rider_id));
+        if (idx < 0) return prev;
+        const next = [...prev];
+        next[idx] = { ...next[idx], current_lat: p.lat, current_lng: p.lng };
+        return next;
+      });
+    };
+    socket.on('rider:location', onLoc);
+    return () => socket.off('rider:location', onLoc);
+  }, [ride?.status, ride?.pickup_lat]);
+
+  // After accept, open the live map quickly so tracking feels immediate
+  useEffect(() => {
+    if (!showAcceptedHero || ride?.status !== 'accepted' || !isTripPassenger) return undefined;
+    const id = setTimeout(() => setShowAcceptedHero(false), 2800);
+    return () => clearTimeout(id);
+  }, [showAcceptedHero, ride?.status, isTripPassenger]);
+
+  // Smooth camera follow on the live rider
+  useEffect(() => {
+    if (!followRider || !isActive || !riderLoc || !mapRef.current?.animateToRegion) return;
+    if (showAcceptedHero && isTripPassenger) return;
+    const region = regionFromCoords(riderLoc, STREET_DELTA * 0.85);
+    if (region) {
+      mapRef.current.animateToRegion(region, 700);
+    }
+  }, [
+    followRider,
+    isActive,
+    riderLoc?.latitude,
+    riderLoc?.longitude,
+    showAcceptedHero,
+    ride?.status,
+  ]);
+
+  const sendOffer = async (rider) => {
+    if (!rider?.rider_id || offering) return;
+    setOffering(true);
+    try {
+      await rideApi.offerToRider(rideId, rider.rider_id);
+      setPreviewRider(null);
+      setOfferNotice(null);
+      setChoosingAnother(false);
+      await load();
+    } catch (err) {
+      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+    } finally {
+      setOffering(false);
+    }
+  };
+
+  const fare = ride?.final_price || ride?.estimated_price || ride?.amount_to_pay_rider;
+
+  const onSos = async () => {
+    try {
+      let lat = null;
+      let lng = null;
+      try {
+        const loc = await Location.getCurrentPositionAsync({});
+        lat = loc.coords.latitude;
+        lng = loc.coords.longitude;
+      } catch {
+        /* optional */
+      }
+      await rideApi.sos(rideId, { lat, lng });
+      Alert.alert(t('sos'), t('sosSent'));
+    } catch (err) {
+      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+    }
+  };
+
+  const canEndTrip = ride?.status === 'in_progress' && nearDest;
+
+  const endTrip = async () => {
+    if (ride?.status !== 'in_progress') {
+      showRideEvent({
+        icon: '⚠️',
+        title: t('error'),
+        body: t('mustStartTripFirst'),
+        primaryLabel: t('continue'),
+      });
+      return;
+    }
+    if (!nearDest) {
+      showRideEvent({
+        icon: '📍',
+        title: t('error'),
+        body: t('cannotCompleteTooFar'),
+        detail: t('endTripNearDestHint'),
+        primaryLabel: t('continue'),
+      });
+      return;
+    }
+    try {
+      await rideApi.updateStatus(rideId, 'completed');
+      await load();
+      showRideEvent({
+        icon: '🏁',
+        title: t('tripCompleted'),
+        body: isRider
+          ? t('tripCompletedPayRider', { fare })
+          : t('tripCompletedPayPassenger', { fare }),
+        detail: t('payOutsideAppNote'),
+        primaryLabel: t('continue'),
+      });
+      showToast(t('tripCompleted'), 'success');
+    } catch (err) {
+      const msg = err?.response?.data?.message || err.message;
+      showRideEvent({
+        icon: '⚠️',
+        title: t('error'),
+        body: msg || t('cannotCompleteTooFar'),
+        primaryLabel: t('continue'),
+      });
+    }
+  };
+
+  const cancelTrip = async () => {
+    try {
+      await rideApi.updateStatus(rideId, 'cancelled');
+      navigation.navigate('Main', { screen: 'History' });
+    } catch (err) {
+      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+    }
+  };
+
+  const submitRating = async () => {
+    if (!score) {
+      Alert.alert(t('error'), t('selectStars'));
+      return;
+    }
+    try {
+      await rideApi.rate(rideId, { score, comment });
+      setRated(true);
+      Alert.alert(t('success'), t('ratingSaved'));
+    } catch (err) {
+      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+    }
+  };
+
+  const pickup = ride
+    ? {
+        latitude: Number(ride.pickup_lat),
+        longitude: Number(ride.pickup_lng),
+      }
+    : null;
+  const drop = ride
+    ? {
+        latitude: Number(ride.dropoff_lat),
+        longitude: Number(ride.dropoff_lng),
+      }
+    : null;
+  const headingToPickup = ['requested', 'accepted', 'rider_arrived'].includes(ride?.status);
+  const nextStop = ride
+    ? headingToPickup
+      ? passengerLoc || pickup
+      : drop
+    : null;
+  const mover = isRider ? myLoc || riderLoc : riderLoc;
+  const followTarget = mover || passengerLoc || myLoc || pickup;
+  const nearby = useNearbyPlaces(followTarget || pickup);
+  const routeColor =
+    ride?.status === 'completed'
+      ? '#16A34A'
+      : headingToPickup
+        ? MapColors.passenger
+        : Colors.primary;
+
+  // Fit full road route when viewing history / completed trip
+  useEffect(() => {
+    if (!ride || isActive || followRider) return;
+    if (routeCoords.length < 2 || !mapRef.current?.fitToCoordinates) return;
+    const key = `${ride.id}:${routeCoords.length}`;
+    if (historyFitted.current === key) return;
+    historyFitted.current = key;
+    const tmr = setTimeout(() => {
+      mapRef.current?.fitToCoordinates(routeCoords, {
+        edgePadding: { top: 100, right: 48, bottom: 260, left: 48 },
+        animated: true,
+      });
+    }, 350);
+    return () => clearTimeout(tmr);
+  }, [ride?.id, ride?.status, routeCoords.length, isActive, followRider]);
+
+  useEffect(() => {
+    if (!riderLoc || !isActive) return;
+    setTrail((prev) => {
+      const last = prev[prev.length - 1];
+      if (
+        last &&
+        haversineKm(last, riderLoc) * 1000 < 10
+      ) {
+        return prev;
+      }
+      return [...prev.slice(-100), riderLoc];
+    });
+  }, [riderLoc?.latitude, riderLoc?.longitude, isActive]);
+
+  useEffect(() => {
+    setTrail([]);
+    pickupReachedAlerted.current = false;
+    destReachedAlerted.current = false;
+  }, [rideId]);
+
+  let headingText = '';
+  if (ride) {
+    if (isRider) {
+      headingText = headingToPickup
+        ? t('goingToPickup', { name: ride.passenger_name || t('passenger') })
+        : t('goingToDrop', { place: ride.dropoff_address || t('destination') });
+    } else if (ride.status === 'rider_arrived') {
+      headingText = t('riderAtPickup');
+    } else if (headingToPickup) {
+      headingText = t('riderComingToYou');
+    } else {
+      headingText = t('goingToDrop', { place: ride.dropoff_address || t('destination') });
+    }
+  }
+
+  useEffect(() => {
+    if (!followTarget || !nextStop || !mapRef.current || followRider) return;
+    const key = `${ride?.status}:${Number(followTarget.latitude).toFixed(3)}:${Number(nextStop.latitude).toFixed(3)}`;
+    if (fittedKey.current === key) return;
+    fittedKey.current = key;
+    const points = [followTarget, nextStop, pickup, drop].filter(
+      (p) => Number.isFinite(p?.latitude) && Number.isFinite(p?.longitude)
+    );
+    if (points.length > 1 && mapRef.current.fitToCoordinates) {
+      mapRef.current.fitToCoordinates(points, {
+        edgePadding: { top: 100, right: 48, bottom: 300, left: 48 },
+        animated: true,
+      });
+    }
+  }, [ride?.status, followTarget?.latitude, nextStop?.latitude, followRider]);
+
+  useEffect(() => {
+    lastRouteAt.current = 0;
+    fittedKey.current = '';
+  }, [ride?.status]);
+
+  useEffect(() => {
+    if (!isActive || !nextStop) return;
+    const from = mover || pickup;
+    if (!from) return;
+    const now = Date.now();
+    if (now - lastRouteAt.current < 10000) return;
+    lastRouteAt.current = now;
+    loadRoute(from, nextStop);
+  }, [mover?.latitude, mover?.longitude, ride?.status, nextStop?.latitude, nextStop?.longitude]);
+
+  useEffect(() => {
+    if (!ride) return;
+    const dest = {
+      latitude: Number(ride.dropoff_lat),
+      longitude: Number(ride.dropoff_lng),
+    };
+    const pick = {
+      latitude: Number(ride.pickup_lat),
+      longitude: Number(ride.pickup_lng),
+    };
+    if (!Number.isFinite(dest.latitude) || !Number.isFinite(dest.longitude)) return;
+    const here = myLoc || (isRider ? riderLoc : passengerLoc) || riderLoc;
+    const nearD = here ? haversineKm(here, dest) * 1000 <= ARRIVE_METERS : false;
+    const nearP = here && Number.isFinite(pick.latitude)
+      ? haversineKm(here, pick) * 1000 <= ARRIVE_METERS
+      : false;
+    setNearDest(nearD);
+    setNearPickup(nearP);
+
+    if (
+      nearP &&
+      ['accepted', 'rider_arrived'].includes(ride.status) &&
+      !pickupReachedAlerted.current
+    ) {
+      pickupReachedAlerted.current = true;
+      showToast(t('arrivedPickupToast'), 'success');
+    }
+
+    if (ride.arrived_confirmed != null || arrivedYes != null) return;
+    if (arrivedPrompted.current) return;
+    if (nearD || ride.status === 'completed') {
+      arrivedPrompted.current = true;
+      setAskLived(true);
+    }
+  }, [
+    ride?.id,
+    ride?.status,
+    ride?.arrived_confirmed,
+    ride?.dropoff_lat,
+    ride?.pickup_lat,
+    myLoc?.latitude,
+    myLoc?.longitude,
+    passengerLoc?.latitude,
+    riderLoc?.latitude,
+    arrivedYes,
+    isRider,
+    showToast,
+    t,
+  ]);
+
+  useEffect(() => {
+    if (!ride || ride.status !== 'in_progress' || !nearDest || destReachedAlerted.current) return;
+    destReachedAlerted.current = true;
+    const place = ride.dropoff_address || t('destination');
+    showToast(t('arrivedToast', { place }), 'success');
+    showRideEvent({
+      icon: '🎯',
+      accent: '#22C55E',
+      title: t('destinationReachedTitle'),
+      body: t('destinationReachedBody', { place }),
+      primaryLabel: t('continue'),
+    });
+  }, [ride?.status, nearDest, ride?.dropoff_address, showRideEvent, showToast, t]);
+
+  const confirmLived = async (yes) => {
+    setAskLived(false);
+    setArrivedYes(yes);
+    try {
+      const here = myLoc || passengerLoc || riderLoc;
+      await rideApi.confirmArrival(rideId, {
+        lived_there: yes,
+        lat: here?.latitude,
+        lng: here?.longitude,
+      });
+      await load();
+    } catch {
+      /* still keep the answer on this phone if the live API is not updated yet */
+    }
+  };
+
+  if (!ride) {
+    return <ScreenLoader message={t('loadingRide')} />;
+  }
+
+  const passengerWaiting =
+    isTripPassenger &&
+    ride.status === 'requested' &&
+    !!ride.rider_id &&
+    !offerNotice;
+
+  // Orange/red full-bleed: rider timed out or declined — ask passenger to pick another
+  const passengerOfferFailed =
+    isTripPassenger &&
+    ride.status === 'requested' &&
+    !!offerNotice &&
+    !choosingAnother;
+
+  const passengerAcceptedHero =
+    isTripPassenger &&
+    ride.status === 'accepted' &&
+    showAcceptedHero;
+
+  if (passengerWaiting || passengerOfferFailed || passengerAcceptedHero) {
+    const mode = passengerWaiting
+      ? 'waiting'
+      : passengerAcceptedHero
+        ? 'accepted'
+        : offerNotice?.type === 'declined'
+          ? 'declined'
+          : 'expired';
+    const motoLine = [ride.brand, ride.model, ride.moto_type].filter(Boolean).join(' · ');
+    return (
+      <RideOfferStatus
+        mode={mode}
+        t={t}
+        riderName={
+          mode === 'waiting' || mode === 'accepted'
+            ? ride.rider_name
+            : offerNotice?.name || ride.rider_name
+        }
+        riderAvatar={ride.rider_avatar || ride.avatar_url}
+        pickup={ride.pickup_address}
+        dropoff={ride.dropoff_address}
+        plate={ride.plate_number}
+        moto={motoLine}
+        etaLabel={
+          liveEta
+            ? `${Math.max(1, Math.round(liveEta / 60))} min away`
+            : ride.eta_seconds
+              ? `${Math.max(1, Math.round(ride.eta_seconds / 60))} min away`
+              : null
+        }
+        distanceLabel={
+          liveKm != null
+            ? `${liveKm} km`
+            : ride.distance_km != null
+              ? `${ride.distance_km} km`
+              : null
+        }
+        offerSecondsLeft={offerCountdown ?? 600}
+        offerTotalSeconds={
+          ride.offer_expires_at && ride.created_at
+            ? Math.max(
+                60,
+                Math.round(
+                  (new Date(ride.offer_expires_at).getTime() -
+                    new Date(ride.created_at).getTime()) /
+                    1000
+                )
+              )
+            : 600
+        }
+        fare={ride.estimated_price ?? fare}
+        onCancel={cancelTrip}
+        onChooseAnother={() => {
+          setChoosingAnother(true);
+          setOfferNotice(null);
+          loadNearbyForSearch(ride);
+        }}
+        onTrack={() => setShowAcceptedHero(false)}
+        onContact={
+          ride.rider_phone
+            ? () => Linking.openURL(`tel:${String(ride.rider_phone).replace(/\s/g, '')}`)
+            : undefined
+        }
+      />
+    );
+  }
+
+  const line = (routeCoords.length > 1 ? routeCoords : [mover || pickup, nextStop]).filter(
+    (p) => Number.isFinite(p?.latitude) && Number.isFinite(p?.longitude)
+  );
+
+  const centerOnMyGps = () => {
+    const here = myLoc || riderLoc;
+    const region = regionFromCoords(here, STREET_DELTA);
+    if (region && mapRef.current?.animateToRegion) {
+      mapRef.current.animateToRegion(region);
+    }
+  };
+
+  return (
+    <View style={styles.container}>
+      <View style={[styles.trackTopBar, { top: insets.top + 8 }]} pointerEvents="box-none">
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => {
+            if (choosingAnother && previewRider) {
+              setPreviewRider(null);
+              return;
+            }
+            if (navigation.canGoBack?.()) navigation.goBack();
+            else navigation.navigate('Main', { screen: 'Home' });
+          }}
+          activeOpacity={0.85}
+        >
+          <FontAwesome5 name="arrow-left" size={13} color={Colors.primary} />
+          <Text style={styles.backText}>
+            {choosingAnother ? t('chooseAnotherRider') : t('backHome')}
+          </Text>
+        </TouchableOpacity>
+        {!isRider && ['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
+          <View style={styles.liveBadge}>
+            <View style={styles.liveDot} />
+            <Text style={styles.liveBadgeText}>{t('liveTracking')}</Text>
+          </View>
+        ) : null}
+      </View>
+      <MapView
+        ref={mapRef}
+        style={StyleSheet.absoluteFill}
+        initialRegion={{ ...pickup, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }}
+        showsUserLocation
+        onPanDrag={() => {
+          if (followRider) setFollowRider(false);
+        }}
+      >
+        <PoiLayer places={nearby} onSelect={setSelectedPoi} />
+        <Marker
+          coordinate={pickup}
+          title={t('pickup')}
+          description={ride.pickup_address || t('pickup')}
+          pinColor={MapColors.pickup}
+          kind="pickup"
+          label="A"
+        />
+        <Marker
+          coordinate={drop}
+          title={t('destination')}
+          description={ride.dropoff_address || t('destination')}
+          pinColor={MapColors.dropoff}
+          kind="drop"
+          label="B"
+        />
+        {passengerLoc ? (
+          <Marker
+            coordinate={passengerLoc}
+            title={isRider ? t('passengerLive') : t('myGps')}
+            description={ride.passenger_name || t('liveTracking')}
+            pinColor={MapColors.passenger}
+            kind="passenger"
+            label="P"
+            tracksViewChanges
+          />
+        ) : null}
+        {riderLoc ? (
+          <Marker
+            coordinate={riderLoc}
+            title={isRider ? t('myGps') : t('riderLive')}
+            description={ride.rider_name || t('liveTracking')}
+            pinColor={MapColors.rider}
+            kind="rider"
+            label="▶"
+            tracksViewChanges={false}
+          />
+        ) : null}
+        {!isRider &&
+        ride.status === 'requested' &&
+        !ride.rider_id &&
+        nearbyRiders.length
+          ? nearbyRiders
+              .filter(
+                (r) =>
+                  Number.isFinite(Number(r.current_lat)) && Number.isFinite(Number(r.current_lng))
+              )
+              .slice(0, 12)
+              .map((r) => (
+                <Marker
+                  key={`near-${r.rider_id}`}
+                  coordinate={{
+                    latitude: Number(r.current_lat),
+                    longitude: Number(r.current_lng),
+                  }}
+                  title={r.full_name}
+                  description={`★ ${Number(r.rating_avg || 0).toFixed(1)}`}
+                  pinColor="#16A34A"
+                  kind="rider"
+                  label="▶"
+                  tracksViewChanges={false}
+                  onPress={() => setPreviewRider(r)}
+                />
+              ))
+          : null}
+        {trail.length > 1 ? (
+          <Polyline coordinates={trail} strokeColor="rgba(34,197,94,0.55)" strokeWidth={4} dashed />
+        ) : null}
+        {line.length > 1 ? (
+          <>
+            <Polyline coordinates={line} strokeColor="#ffffff" strokeWidth={12} />
+            <Polyline coordinates={line} strokeColor={routeColor} strokeWidth={7} />
+          </>
+        ) : null}
+      </MapView>
+
+      <View style={[styles.mapChrome, { top: insets.top + 56, pointerEvents: 'box-none' }]}>
+        <View style={styles.phaseChip}>
+          <Text style={styles.phaseChipText}>
+            {headingToPickup ? t('phaseToPassenger') : t('phaseToDestination')}
+          </Text>
+        </View>
+        {!isRider && liveEta != null && ['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
+          <View style={styles.etaLiveChip}>
+            <FontAwesome5 name="clock" size={11} color="#fff" />
+            <Text style={styles.etaLiveText}>
+              {Math.max(1, Math.round(liveEta / 60))} min
+              {liveKm != null ? ` · ${liveKm} km` : ''}
+            </Text>
+          </View>
+        ) : null}
+        <TripRoutePopup
+          t={t}
+          fromPlace={parsePlace(ride.pickup_place, ride.pickup_address)}
+          toPlace={parsePlace(ride.dropoff_place, ride.dropoff_address)}
+          live={isActive}
+          arrived={arrivedYes === true || (arrivedYes == null && (nearDest || ride.status === 'completed'))}
+        />
+        {selectedPoi ? (
+          <View style={{ marginTop: 8 }}>
+            <PlaceDetailsCard place={selectedPoi} t={t} onClose={() => setSelectedPoi(null)} />
+          </View>
+        ) : null}
+        {askLived ? (
+          <View style={styles.askBox}>
+            <Text style={styles.askTitle}>{t('arrivedHereTitle')}</Text>
+            <Text style={styles.askBody}>
+              {t('livedThereAsk')} {ride.dropoff_address || t('destination')}
+            </Text>
+            <View style={styles.askRow}>
+              <TouchableOpacity style={styles.askYes} onPress={() => confirmLived(true)}>
+                <Text style={styles.askYesText}>{t('livedThereYes')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.askNo} onPress={() => confirmLived(false)}>
+                <Text style={styles.askNoText}>{t('livedThereNo')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+        {nearDest && ride.status === 'in_progress' && !askLived ? (
+          <View style={styles.arrivedBanner}>
+            <Text style={styles.arrivedBannerText}>
+              {t('arrivedToast', { place: ride.dropoff_address || t('destination') })}
+            </Text>
+          </View>
+        ) : null}
+        {nearPickup && headingToPickup && !nearDest ? (
+          <View style={[styles.arrivedBanner, styles.arrivedBannerPickup]}>
+            <Text style={styles.arrivedBannerText}>{t('arrivedPickupToast')}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      {['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
+        <View style={[styles.trackFabs, { bottom: isDesktop ? 28 : '58%' }]}>
+          <TouchableOpacity
+            style={[styles.trackFab, followRider && styles.trackFabOn]}
+            onPress={() => setFollowRider((v) => !v)}
+            activeOpacity={0.9}
+          >
+            <FontAwesome5 name="location-arrow" size={14} color={followRider ? '#fff' : Colors.primary} />
+            <Text style={[styles.trackFabText, followRider && styles.trackFabTextOn]}>
+              {t('followRider')}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.trackFab}
+            onPress={() => {
+              setFollowRider(true);
+              const here = riderLoc || myLoc;
+              const region = regionFromCoords(here, STREET_DELTA * 0.85);
+              if (region && mapRef.current?.animateToRegion) {
+                mapRef.current.animateToRegion(region, 500);
+              }
+            }}
+            activeOpacity={0.9}
+          >
+            <FontAwesome5 name="crosshairs" size={14} color={Colors.primary} />
+            <Text style={styles.trackFabText}>{t('recenterMap')}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      <ScrollView
+        style={[styles.sheet, isDesktop && styles.sheetDesktop]}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 36 }}
+      >
+        {!isDesktop ? <View style={styles.sheetHandle} /> : null}
+        {isDesktop ? (
+          <Text style={styles.deskTrackLabel}>{t('liveTracking')}</Text>
+        ) : null}
+        {headingText ? <Text style={styles.heading}>{headingText}</Text> : null}
+        <View style={styles.statusPill}>
+          <Text style={[styles.status, { color: rideStatusColor(ride.status) }]}>
+            {rideStatusLabel(ride.status, t)}
+          </Text>
+        </View>
+        <Text style={styles.fareLabel}>
+          {isRider ? t('youReceive') : t('fareToPayRider')}
+        </Text>
+        <Text style={styles.price}>{fare} RWF</Text>
+        <Text style={styles.note}>{isRider ? t('passengerPaysThis') : t('payDirectNote')}</Text>
+
+        {!isRider && ['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
+          <Text style={styles.trackHint}>{t('trackRiderLiveHint')}</Text>
+        ) : null}
+
+        <Text style={styles.metaLine}>
+          {liveKm != null ? liveKm : ride.distance_km} km · ~
+          {Math.round((liveEta || ride.eta_seconds || 0) / 60)} {t('minRemaining')}
+        </Text>
+        {!isRider && (ride.rider_name || ride.rider_phone || ride.plate_number) ? (
+          <RideContactCard
+            t={t}
+            title={t('whoWillCarryYou')}
+            name={ride.rider_name}
+            phone={ride.rider_phone}
+            plate={ride.plate_number}
+            motoType={ride.moto_type}
+            brand={ride.brand}
+            model={ride.model}
+            color={ride.color}
+            rating={ride.rating_avg}
+            callLabel={t('callRider')}
+          />
+        ) : null}
+        {!isRider && !ride.rider_name && !ride.rider_phone && !ride.plate_number ? (
+          <Text style={styles.meta}>
+            {ride.status === 'no_rider'
+              ? t('noRiderAcceptedBody')
+              : ride.status === 'requested' && ride.rider_id
+                ? t('waitingRiderResponse', { name: ride.rider_name || t('rider') })
+                : ride.status === 'requested'
+                  ? t('chooseAnotherRiderHint')
+                  : t('waitingRider')}
+          </Text>
+        ) : null}
+
+        {!isRider && ride.status === 'requested' && ride.rider_id && offerCountdown != null ? (
+          <Text style={styles.countdown}>
+            {t('riderResponseCountdown', {
+              n: Math.floor(offerCountdown / 60),
+              s: String(offerCountdown % 60).padStart(2, '0'),
+            })}
+          </Text>
+        ) : null}
+
+        {!isRider && ride.status === 'requested' && searchCountdown != null ? (
+          <Text style={styles.searchCountdown}>
+            {t('searchTimeRemaining', { n: Math.ceil(searchCountdown / 60) })}
+          </Text>
+        ) : null}
+
+        {!isRider && offerNotice && ride.status === 'requested' && !ride.rider_id ? (
+          <View style={styles.noticeBox}>
+            <Text style={styles.noticeTitle}>
+              {offerNotice.type === 'declined'
+                ? t('riderDeclinedRequest', { name: offerNotice.name || t('rider') })
+                : t('riderDidNotRespondTitle')}
+            </Text>
+            <Text style={styles.noticeBody}>
+              {offerNotice.type === 'declined'
+                ? t('riderDeclinedBody')
+                : t('riderDidNotRespondBody', { name: offerNotice.name || t('rider') })}
+            </Text>
+          </View>
+        ) : null}
+
+        {!isRider && ride.status === 'requested' && !ride.rider_id ? (
+          <View style={{ marginTop: 12 }}>
+            {previewRider ? (
+              <RiderPreviewPanel
+                rider={previewRider}
+                fare={fare}
+                t={t}
+                loading={offering}
+                onClose={() => setPreviewRider(null)}
+                onRequest={() => sendOffer(previewRider)}
+              />
+            ) : (
+              <>
+                <View style={styles.chooseHead}>
+                  <Text style={styles.sectionTitle}>{t('nearbyRidersTitle')}</Text>
+                  {choosingAnother ? (
+                    <Text style={styles.chooseHint}>{t('chooseAnotherRiderHint')}</Text>
+                  ) : null}
+                </View>
+                {nearbyRiders.slice(0, 8).map((r) => (
+                  <NearbyRiderCard
+                    key={r.rider_id}
+                    rider={r}
+                    t={t}
+                    fare={fare}
+                    onPress={setPreviewRider}
+                  />
+                ))}
+                {!nearbyRiders.length ? (
+                  <Text style={styles.meta}>{t('noRidersNearby')}</Text>
+                ) : null}
+              </>
+            )}
+          </View>
+        ) : null}
+
+        {!isRider && ride.status === 'no_rider' ? (
+          <View style={{ marginTop: 12, gap: 10 }}>
+            <Text style={styles.noticeTitle}>{t('noRiderAcceptedTitle')}</Text>
+            <TouchableOpacity
+              style={styles.btn}
+              onPress={() => navigation.navigate('BookRide')}
+            >
+              <Text style={styles.btnText}>{t('searchAgain')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        {isRider && (ride.passenger_name || ride.passenger_phone) ? (
+          <RideContactCard
+            t={t}
+            title={t('passengerWhoRequested')}
+            name={ride.passenger_name}
+            phone={ride.passenger_phone}
+            callLabel={t('callPassenger')}
+          />
+        ) : null}
+
+        {isActive && (mover || pickup) && nextStop && (
+          <TouchableOpacity
+            style={styles.nav}
+            onPress={() =>
+              openGoogleMapsRoute(
+                (mover || myLoc || pickup).latitude,
+                (mover || myLoc || pickup).longitude,
+                nextStop.latitude,
+                nextStop.longitude,
+                headingToPickup ? ride.pickup_address : ride.dropoff_address
+              )
+            }
+          >
+            <Text style={styles.navText}>
+              {isRider
+                ? headingToPickup
+                  ? t('navigateToPickup')
+                  : t('navigateToDrop')
+                : t('followTrip')}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {isActive && (
+          <TouchableOpacity style={[styles.nav, { backgroundColor: Colors.primary }]} onPress={centerOnMyGps}>
+            <Text style={styles.navText}>{t('myGps')}</Text>
+          </TouchableOpacity>
+        )}
+
+        {isActive && (
+          <TouchableOpacity style={styles.sos} onPress={onSos}>
+            <Text style={styles.sosText}>🚨 {t('sos')}</Text>
+          </TouchableOpacity>
+        )}
+
+        {user?.role !== 'rider' && isActive && ride.status === 'requested' && (
+          <TouchableOpacity style={styles.cancel} onPress={cancelTrip}>
+            <Text style={styles.cancelText}>{t('cancelRequest')}</Text>
+          </TouchableOpacity>
+        )}
+
+        {isActive && ride.status === 'in_progress' ? (
+          <>
+            <TouchableOpacity
+              style={[styles.btn, !canEndTrip && styles.btnDisabled]}
+              onPress={endTrip}
+              disabled={!canEndTrip}
+            >
+              <Text style={styles.btnText}>{t('endTrip')}</Text>
+            </TouchableOpacity>
+            {!canEndTrip ? (
+              <Text style={styles.endHint}>{t('endTripNearDestHint')}</Text>
+            ) : null}
+          </>
+        ) : null}
+
+        {ride.status === 'completed' && !rated && !isRider ? (
+          <View style={styles.rateBox}>
+            <Text style={styles.rateTitle}>{t('rateYourRider')}</Text>
+            <Text style={styles.rateHint}>{t('reviewAfterComplete')}</Text>
+            <Text style={styles.ratePriority}>{t('ratePriorityHint')}</Text>
+            <View style={styles.stars}>
+              {[1, 2, 3, 4, 5].map((s) => (
+                <TouchableOpacity key={s} onPress={() => setScore(s)}>
+                  <Text style={[styles.star, score >= s && styles.starOn]}>★</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput
+              style={styles.comment}
+              placeholder={t('commentOptional')}
+              value={comment}
+              onChangeText={setComment}
+            />
+            <TouchableOpacity style={styles.btn} onPress={submitRating}>
+              <Text style={styles.btnText}>{t('submitRating')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        {ride.status === 'completed' && !rated && isRider ? (
+          <View style={styles.rateBox}>
+            <Text style={styles.rateTitle}>{t('rateYourPassenger')}</Text>
+            <View style={styles.stars}>
+              {[1, 2, 3, 4, 5].map((s) => (
+                <TouchableOpacity key={s} onPress={() => setScore(s)}>
+                  <Text style={[styles.star, score >= s && styles.starOn]}>★</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput
+              style={styles.comment}
+              placeholder={t('commentOptional')}
+              value={comment}
+              onChangeText={setComment}
+            />
+            <TouchableOpacity style={styles.btn} onPress={submitRating}>
+              <Text style={styles.btnText}>{t('submitRating')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        {ride.status === 'completed' && rated ? (
+          <View style={styles.rateDone}>
+            <Text style={styles.rateDoneText}>{t('ratingSaved')}</Text>
+          </View>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  mapChrome: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 6,
+  },
+  askBox: {
+    marginTop: 8,
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  phaseChip: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(26,29,38,0.82)',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginBottom: 8,
+  },
+  phaseChipText: { color: '#fff', fontWeight: '800', fontSize: 11, letterSpacing: 0.2 },
+  arrivedBanner: {
+    marginTop: 8,
+    alignSelf: 'center',
+    backgroundColor: Colors.success,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    maxWidth: '92%',
+  },
+  arrivedBannerPickup: { backgroundColor: MapColors.passenger },
+  arrivedBannerText: { color: '#fff', fontWeight: '800', fontSize: 12, textAlign: 'center' },
+  askTitle: { fontWeight: '800', fontSize: 14, color: Colors.onSurface },
+  askBody: { marginTop: 4, color: Colors.muted, fontSize: 12, fontWeight: '600', lineHeight: 17 },
+  askRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  askYes: {
+    flex: 1,
+    backgroundColor: Colors.primary,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  askYesText: { color: '#fff', fontWeight: '800', fontSize: 12 },
+  askNo: {
+    flex: 1,
+    backgroundColor: Colors.surface,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  askNoText: { color: Colors.onSurface, fontWeight: '800', fontSize: 12 },
+  sheet: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    maxHeight: '55%',
+    backgroundColor: Colors.surface,
+    borderTopLeftRadius: Radius.xl,
+    borderTopRightRadius: Radius.xl,
+    padding: 24,
+    ...elevation(2),
+  },
+  sheetDesktop: {
+    top: 0,
+    bottom: 0,
+    left: 'auto',
+    right: 0,
+    width: 420,
+    maxWidth: '42%',
+    maxHeight: '100%',
+    height: '100%',
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    borderLeftWidth: 1,
+    borderLeftColor: Colors.border,
+    paddingTop: 28,
+    ...(Platform.OS === 'web' ? { boxShadow: '-8px 0 28px rgba(26,29,38,0.08)' } : null),
+  },
+  deskTrackLabel: {
+    color: Colors.primary,
+    fontWeight: '800',
+    fontSize: 12,
+    letterSpacing: 0.6,
+    marginBottom: 6,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 44,
+    height: 5,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.border,
+    marginBottom: 12,
+  },
+  statusPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: Colors.primarySoft,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+    marginBottom: 8,
+  },
+  status: { fontWeight: '800', fontSize: 13, letterSpacing: 0.5 },
+  heading: {
+    fontWeight: '800',
+    fontSize: 17,
+    color: Colors.onSurface,
+    marginBottom: 6,
+    lineHeight: 24,
+  },
+  fareLabel: { marginTop: 8, color: Colors.muted, fontWeight: '700', fontSize: 13 },
+  price: { fontSize: 32, fontWeight: '800', color: Colors.onSurface, marginTop: 2 },
+  note: { marginTop: 6, color: Colors.muted, fontSize: 13 },
+  metaLine: { marginTop: 10, color: Colors.onSurface, fontWeight: '600' },
+  name: { fontSize: 18, fontWeight: '700', marginTop: 12, color: Colors.onSurface },
+  meta: { color: Colors.muted, marginTop: 4, textTransform: 'capitalize' },
+  countdown: { marginTop: 8, fontWeight: '800', color: Colors.primary, fontSize: 14 },
+  searchCountdown: { marginTop: 4, fontSize: 12, color: Colors.muted, fontWeight: '600' },
+  noticeBox: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+  },
+  noticeTitle: { fontWeight: '800', color: Colors.onSurface, fontSize: 14 },
+  noticeBody: { marginTop: 4, color: Colors.muted, fontSize: 13, lineHeight: 18 },
+  sectionTitle: { fontWeight: '800', color: Colors.onSurface, marginTop: 8, marginBottom: 4 },
+  chooseHead: { marginBottom: 8 },
+  chooseHint: { color: Colors.muted, fontSize: 13, marginTop: 4, fontWeight: '600' },
+  nav: {
+    marginTop: 14,
+    backgroundColor: MapColors.navigate,
+    height: Button.heightSm,
+    borderRadius: Button.radius,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navText: { color: '#fff', fontWeight: '800' },
+  callBtn: {
+    marginTop: 10,
+    backgroundColor: Colors.primarySoft,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  callBtnText: { color: Colors.primary, fontWeight: '800', fontSize: 13 },
+  sos: {
+    marginTop: 14,
+    backgroundColor: Colors.danger,
+    height: 52,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sosText: { color: '#fff', fontWeight: '800', fontSize: 16 },
+  cancel: {
+    marginTop: 10,
+    borderWidth: 2,
+    borderColor: Colors.danger,
+    height: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelText: { color: Colors.danger, fontWeight: '700' },
+  btn: {
+    marginTop: 14,
+    backgroundColor: Colors.primary,
+    height: Button.height,
+    borderRadius: Button.radius,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnDisabled: { backgroundColor: '#B8B8C8' },
+  btnText: { color: '#fff', fontWeight: '700' },
+  endHint: { marginTop: 8, color: Colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  trackHint: {
+    marginTop: 8,
+    color: Colors.secondary,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
+  },
+  rateBox: {
+    marginTop: 16,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  rateTitle: { fontWeight: '800', fontSize: 16, color: Colors.onSurface },
+  rateHint: {
+    marginTop: 6,
+    color: Colors.onSurface,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  ratePriority: {
+    marginTop: 4,
+    color: Colors.muted,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  rateDone: {
+    marginTop: 14,
+    backgroundColor: '#F0FDF4',
+    borderRadius: 12,
+    padding: 12,
+  },
+  rateDoneText: { color: '#15803D', fontWeight: '800', fontSize: 13 },
+  stars: { flexDirection: 'row', gap: 8, marginVertical: 10 },
+  star: { fontSize: 32, color: '#D1D5DB' },
+  starOn: { color: Colors.accent },
+  comment: {
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.md,
+    padding: 12,
+    marginBottom: 4,
+    backgroundColor: '#fff',
+  },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: Radius.pill,
+    ...elevation(1),
+  },
+  trackTopBar: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#16A34A',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  liveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#fff',
+  },
+  liveBadgeText: { color: '#fff', fontWeight: '800', fontSize: 11 },
+  etaLiveChip: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.primary,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginBottom: 8,
+  },
+  etaLiveText: { color: '#fff', fontWeight: '800', fontSize: 12 },
+  trackFabs: {
+    position: 'absolute',
+    right: 14,
+    zIndex: 20,
+    gap: 8,
+    alignItems: 'flex-end',
+  },
+  trackFab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: '#fff',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...elevation(1),
+  },
+  trackFabOn: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  trackFabText: { color: Colors.primary, fontWeight: '800', fontSize: 11 },
+  trackFabTextOn: { color: '#fff' },
+  backText: { color: Colors.primary, fontWeight: '800', fontSize: 13 },
+});

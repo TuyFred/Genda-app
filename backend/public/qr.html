@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0B1F3A" />
+  <meta name="description" content="GENDA by ZADOK DIGITAL SOLUTIONS — Scan to open. Book a moto or ride as passenger / rider in Rwanda." />
+  <title>GENDA — Scan QR · ZADOK</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700;800&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #1a1d26;
+      --bg: #0b1422;
+      --navy: #0b1f3a;
+      --gold: #c9a227;
+      --gold-bright: #ffb800;
+      --muted: #9aa3b5;
+      --card: rgba(255,255,255,0.07);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "DM Sans", system-ui, sans-serif;
+      color: #f4f5f8;
+      background:
+        radial-gradient(ellipse 70% 45% at 12% 0%, rgba(201,162,39,0.22), transparent 55%),
+        radial-gradient(ellipse 50% 40% at 100% 100%, rgba(22,58,102,0.55), transparent 50%),
+        var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 14px 36px;
+    }
+    .shell { width: min(440px, 100%); text-align: center; }
+
+    .company-hero {
+      margin: 0 auto 16px;
+    }
+    .company-hero img {
+      width: min(148px, 42vw);
+      height: auto;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 12px 36px rgba(0,0,0,0.35);
+      display: block;
+      margin: 0 auto;
+    }
+    .company-name {
+      margin: 12px 0 0;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+
+    .brand {
+      font-family: Syne, sans-serif;
+      font-size: clamp(40px, 9vw, 52px);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      color: var(--gold-bright);
+      margin: 14px 0 0;
+      line-height: 1;
+    }
+    .tag {
+      margin: 10px 0 0;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .copy {
+      margin: 16px auto 0;
+      max-width: 34ch;
+      font-size: 15px;
+      line-height: 1.45;
+      color: #e4e7ef;
+      font-weight: 600;
+    }
+    .copy-rw {
+      margin: 8px auto 0;
+      max-width: 36ch;
+      font-size: 13px;
+      line-height: 1.45;
+      color: #b8c0d0;
+      font-weight: 600;
+    }
+
+    .card {
+      margin-top: 22px;
+      background: var(--card);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 28px;
+      padding: 20px 16px 18px;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+    }
+
+    #poster {
+      background: #fff;
+      color: var(--ink);
+      border-radius: 22px;
+      padding: 18px 16px 16px;
+      text-align: center;
+    }
+    #poster .poster-company {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      object-fit: contain;
+      background: #fff;
+      margin: 0 auto 8px;
+      display: block;
+      border: 2px solid #e8eaf0;
+    }
+    #poster .poster-company-name {
+      display: block;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #6b7280;
+      margin-bottom: 8px;
+    }
+    #poster .poster-title {
+      font-family: Syne, sans-serif;
+      font-size: 28px;
+      font-weight: 800;
+      color: #0b1f3a;
+      letter-spacing: -0.03em;
+      margin: 0;
+      line-height: 1;
+    }
+    #poster .poster-en {
+      margin: 8px 0 0;
+      font-size: 12px;
+      font-weight: 700;
+      color: #374151;
+      line-height: 1.35;
+    }
+    #poster .poster-rw {
+      margin: 4px 0 12px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #6b7280;
+      line-height: 1.35;
+    }
+    .qr-box {
+      display: inline-block;
+      padding: 10px;
+      border-radius: 16px;
+      border: 1px solid #e8eaf0;
+      background: #fafbfc;
+      position: relative;
+    }
+    .qr-box canvas,
+    .qr-box img {
+      display: block;
+      width: min(220px, 62vw);
+      height: auto;
+      border-radius: 8px;
+    }
+    #poster .roles {
+      margin: 12px 0 0;
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    #poster .role {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #0b1f3a;
+      background: #eef3f9;
+      border-radius: 999px;
+      padding: 5px 10px;
+    }
+    #poster .scan-hint {
+      margin: 10px 0 0;
+      font-size: 11px;
+      font-weight: 700;
+      color: #9aa3b5;
+    }
+
+    .actions {
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      height: 48px;
+      border: 0;
+      border-radius: 14px;
+      font-family: inherit;
+      font-weight: 800;
+      font-size: 14px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #163a66, #0b1f3a);
+      color: #fff;
+      box-shadow: 0 10px 28px rgba(11,31,58,0.4);
+    }
+    .btn-secondary {
+      background: rgba(255,255,255,0.08);
+      color: #fff;
+      border: 1px solid rgba(255,255,255,0.14);
+    }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+
+    .foot {
+      margin-top: 22px;
+      font-size: 11px;
+      color: rgba(154,163,181,0.9);
+      font-weight: 600;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="company-hero">
+      <img src="/brand/zadok-logo.png" alt="ZADOK DIGITAL SOLUTIONS" width="148" height="148" />
+      <p class="company-name">Zadok Digital Solutions</p>
+    </div>
+
+    <h1 class="brand">GENDA</h1>
+    <p class="tag">Safe · Fast · Nearby</p>
+    <p class="copy">Scan this QR to open GENDA — start as a passenger or moto rider.</p>
+    <p class="copy-rw">Sikana iyi QR fungura GENDA — tangira nk’umugenzi cyangwa umumotari.</p>
+
+    <section class="card" aria-label="QR code">
+      <div id="poster">
+        <img class="poster-company" src="/brand/zadok-logo.png" alt="ZADOK" width="72" height="72" />
+        <span class="poster-company-name">Zadok Digital Solutions</span>
+        <h2 class="poster-title">GENDA</h2>
+        <p class="poster-en">Scan to open · Book a moto or ride</p>
+        <p class="poster-rw">Sikana fungura · Teganya moto cyangwa utware</p>
+        <div class="qr-box">
+          <canvas id="qr" width="220" height="220" aria-label="GENDA QR code with ZADOK logo"></canvas>
+        </div>
+        <div class="roles">
+          <span class="role">Passenger · Umugenzi</span>
+          <span class="role">Rider · Umumotari</span>
+        </div>
+        <p class="scan-hint">Camera scan · Sikana na kamera</p>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="downloadBtn">
+          Download image · Kuramo ishusho
+        </button>
+        <button type="button" class="btn btn-secondary" id="shareBtn">
+          Share · Sangiza
+        </button>
+      </div>
+    </section>
+
+    <p class="foot">
+      ZADOK DIGITAL SOLUTIONS<br />
+      Support WhatsApp 079 309 3612
+    </p>
+  </main>
+
+  <script>
+    (function () {
+      var LIVE = "https://api.gnitafrica.com/";
+      var LOGO = "/brand/zadok-logo.png";
+      var qrSrc =
+        "https://api.qrserver.com/v1/create-qr-code/?size=520x520&margin=12&ecc=H&color=0b1f3a&bgcolor=ffffff&data=" +
+        encodeURIComponent(LIVE);
+
+      var qrCanvas = document.getElementById("qr");
+
+      function loadImage(src) {
+        return new Promise(function (resolve, reject) {
+          var img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = function () { resolve(img); };
+          img.onerror = reject;
+          img.src = src;
+        });
+      }
+
+      async function loadQrBitmap() {
+        try {
+          var res = await fetch(qrSrc, { mode: "cors" });
+          var blob = await res.blob();
+          var obj = URL.createObjectURL(blob);
+          var img = await loadImage(obj);
+          setTimeout(function () { URL.revokeObjectURL(obj); }, 2000);
+          return img;
+        } catch (e) {
+          return await loadImage(qrSrc);
+        }
+      }
+
+      function drawLogoOnQr(ctx, size, logoImg) {
+        if (!logoImg) return;
+        var logoBox = Math.round(size * 0.26);
+        var pad = Math.round(logoBox * 0.12);
+        var box = logoBox + pad * 2;
+        var x = (size - box) / 2;
+        var y = (size - box) / 2;
+
+        ctx.fillStyle = "#ffffff";
+        roundRect(ctx, x, y, box, box, box * 0.22);
+        ctx.fill();
+        ctx.strokeStyle = "#E8EAF0";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.save();
+        roundRect(ctx, x + pad, y + pad, logoBox, logoBox, logoBox * 0.5);
+        ctx.clip();
+        ctx.drawImage(logoImg, x + pad, y + pad, logoBox, logoBox);
+        ctx.restore();
+      }
+
+      async function paintLiveQr() {
+        var size = 220;
+        qrCanvas.width = size;
+        qrCanvas.height = size;
+        var ctx = qrCanvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, size, size);
+
+        var qrImg = null;
+        var logoImg = null;
+        try { qrImg = await loadQrBitmap(); } catch (e) {}
+        try { logoImg = await loadImage(LOGO); } catch (e) {}
+
+        if (qrImg) {
+          ctx.drawImage(qrImg, 0, 0, size, size);
+          drawLogoOnQr(ctx, size, logoImg);
+        } else {
+          ctx.fillStyle = "#6B7280";
+          ctx.font = "600 13px DM Sans, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("QR unavailable", size / 2, size / 2);
+        }
+      }
+
+      async function buildPosterPng() {
+        var W = 720;
+        var H = 980;
+        var canvas = document.createElement("canvas");
+        canvas.width = W;
+        canvas.height = H;
+        var ctx = canvas.getContext("2d");
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, W, H);
+
+        var grad = ctx.createLinearGradient(0, 0, W, 200);
+        grad.addColorStop(0, "#EEF3F9");
+        grad.addColorStop(1, "#FFF8E8");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, 200);
+
+        var companyLogo = null;
+        var qrImg = null;
+        try { companyLogo = await loadImage(LOGO); } catch (e) {}
+        try { qrImg = await loadQrBitmap(); } catch (e) {}
+
+        if (companyLogo) {
+          var logoSize = 110;
+          var lx = (W - logoSize) / 2;
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(W / 2, 28 + logoSize / 2, logoSize / 2 + 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(W / 2, 28 + logoSize / 2, logoSize / 2, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.drawImage(companyLogo, lx, 28, logoSize, logoSize);
+          ctx.restore();
+        }
+
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#6B7280";
+        ctx.font = "800 13px DM Sans, sans-serif";
+        ctx.fillText("ZADOK DIGITAL SOLUTIONS", W / 2, 160);
+
+        ctx.fillStyle = "#0B1F3A";
+        ctx.font = "800 56px Syne, sans-serif";
+        ctx.fillText("GENDA", W / 2, 220);
+
+        ctx.fillStyle = "#C9A227";
+        ctx.font = "700 14px DM Sans, sans-serif";
+        ctx.fillText("SAFE  ·  FAST  ·  NEARBY", W / 2, 250);
+
+        ctx.fillStyle = "#1A1D26";
+        ctx.font = "700 20px DM Sans, sans-serif";
+        ctx.fillText("Scan to open GENDA", W / 2, 292);
+        ctx.fillStyle = "#4B5563";
+        ctx.font = "600 16px DM Sans, sans-serif";
+        ctx.fillText("Book a moto · Ride as passenger or rider", W / 2, 320);
+
+        ctx.fillStyle = "#6B7280";
+        ctx.font = "600 15px DM Sans, sans-serif";
+        ctx.fillText("Sikana fungura GENDA", W / 2, 354);
+        ctx.fillText("Teganya moto · Umugenzi cyangwa umumotari", W / 2, 378);
+
+        var qrSize = 360;
+        var qx = (W - qrSize) / 2;
+        var qy = 410;
+        ctx.fillStyle = "#F7F8FC";
+        roundRect(ctx, qx - 18, qy - 18, qrSize + 36, qrSize + 36, 24);
+        ctx.fill();
+        ctx.strokeStyle = "#E8EAF0";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (qrImg) {
+          ctx.drawImage(qrImg, qx, qy, qrSize, qrSize);
+          drawLogoOnQrAt(ctx, qx, qy, qrSize, companyLogo);
+        }
+
+        drawPill(ctx, W / 2 - 150, 820, 140, 36, "PASSENGER");
+        drawPill(ctx, W / 2 + 10, 820, 140, 36, "RIDER");
+        ctx.fillStyle = "#6B7280";
+        ctx.font = "600 13px DM Sans, sans-serif";
+        ctx.fillText("Umugenzi  ·  Umumotari", W / 2, 885);
+
+        ctx.fillStyle = "#9AA3B5";
+        ctx.font = "700 13px DM Sans, sans-serif";
+        ctx.fillText("Camera scan · Sikana na kamera", W / 2, 920);
+
+        ctx.fillStyle = "#C4C9D4";
+        ctx.font = "600 12px DM Sans, sans-serif";
+        ctx.fillText("Support WhatsApp 079 309 3612", W / 2, 955);
+
+        return new Promise(function (resolve) {
+          canvas.toBlob(function (blob) { resolve(blob); }, "image/png");
+        });
+      }
+
+      function drawLogoOnQrAt(ctx, qx, qy, size, logoImg) {
+        if (!logoImg) return;
+        var logoBox = Math.round(size * 0.26);
+        var pad = Math.round(logoBox * 0.12);
+        var box = logoBox + pad * 2;
+        var x = qx + (size - box) / 2;
+        var y = qy + (size - box) / 2;
+
+        ctx.fillStyle = "#ffffff";
+        roundRect(ctx, x, y, box, box, box * 0.22);
+        ctx.fill();
+        ctx.strokeStyle = "#E8EAF0";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.save();
+        roundRect(ctx, x + pad, y + pad, logoBox, logoBox, logoBox * 0.5);
+        ctx.clip();
+        ctx.drawImage(logoImg, x + pad, y + pad, logoBox, logoBox);
+        ctx.restore();
+      }
+
+      function roundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function drawPill(ctx, x, y, w, h, label) {
+        ctx.fillStyle = "#EEF3F9";
+        roundRect(ctx, x, y, w, h, h / 2);
+        ctx.fill();
+        ctx.fillStyle = "#0B1F3A";
+        ctx.font = "800 12px DM Sans, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(label, x + w / 2, y + h / 2 + 4);
+      }
+
+      async function downloadPoster() {
+        var btn = document.getElementById("downloadBtn");
+        btn.disabled = true;
+        try {
+          var blob = await buildPosterPng();
+          if (!blob) throw new Error("Could not build image");
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = "GENDA-QR-ZADOK.png";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+        } catch (err) {
+          alert("Could not download. Try again.");
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      async function sharePoster() {
+        try {
+          var blob = await buildPosterPng();
+          var file = new File([blob], "GENDA-QR-ZADOK.png", { type: "image/png" });
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: "GENDA · ZADOK",
+              text: "Scan to open GENDA · Sikana fungura GENDA",
+            });
+            return;
+          }
+        } catch (e) {
+          /* fall through to download */
+        }
+        downloadPoster();
+      }
+
+      paintLiveQr();
+      document.getElementById("downloadBtn").addEventListener("click", downloadPoster);
+      document.getElementById("shareBtn").addEventListener("click", sharePoster);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#1A1D26" />
+  <meta name="description" content="GENDA — Safe. Fast. Nearby. Scan to open moto rides in Rwanda." />
+  <title>GENDA — Open app</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;700;800&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #1a1d26;
+      --bg: #0f1117;
+      --gold: #ffb800;
+      --violet: #7b61ff;
+      --muted: #9aa3b5;
+      --card: rgba(255,255,255,0.06);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "DM Sans", system-ui, sans-serif;
+      color: #f4f5f8;
+      background:
+        radial-gradient(ellipse 70% 45% at 15% 0%, rgba(123,97,255,0.4), transparent 55%),
+        radial-gradient(ellipse 55% 40% at 100% 100%, rgba(255,184,0,0.22), transparent 50%),
+        var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 28px 16px;
+    }
+    .shell {
+      width: min(420px, 100%);
+      text-align: center;
+    }
+    .brand {
+      font-family: Syne, sans-serif;
+      font-size: clamp(42px, 10vw, 56px);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      color: var(--gold);
+      margin: 0;
+      line-height: 1;
+    }
+    .tag {
+      margin: 10px 0 0;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .sub {
+      margin: 14px auto 0;
+      max-width: 32ch;
+      font-size: 15px;
+      line-height: 1.45;
+      color: #d7dbe5;
+      font-weight: 500;
+    }
+    .card {
+      margin-top: 28px;
+      background: var(--card);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 28px;
+      padding: 22px 18px 20px;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+    }
+    .qr-wrap {
+      background: #fff;
+      border-radius: 20px;
+      padding: 16px;
+      display: inline-block;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+    }
+    .qr-wrap img {
+      display: block;
+      width: min(240px, 70vw);
+      height: auto;
+    }
+    .hint {
+      margin: 16px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .link {
+      display: inline-block;
+      margin-top: 18px;
+      padding: 14px 22px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, var(--violet), #5b45d6);
+      color: #fff;
+      font-weight: 800;
+      font-size: 15px;
+      text-decoration: none;
+      box-shadow: 0 10px 28px rgba(123,97,255,0.35);
+    }
+    .url {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      word-break: break-all;
+      font-weight: 600;
+    }
+    .foot {
+      margin-top: 28px;
+      font-size: 11px;
+      color: rgba(154,163,181,0.85);
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    .lang {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #c9ced9;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <h1 class="brand">GENDA</h1>
+    <p class="tag">Safe · Fast · Nearby</p>
+    <p class="sub">Scan to open GENDA — book a verified moto ride in Rwanda.</p>
+    <p class="lang">Sikana QR fungura GENDA · Teganya moto mu Rwanda</p>
+
+    <section class="card" aria-label="QR code">
+      <div class="qr-wrap">
+        <img
+          id="qr"
+          width="240"
+          height="240"
+          alt="QR code to open GENDA"
+          src=""
+        />
+      </div>
+      <p class="hint">Point your phone camera at this code</p>
+      <a class="link" id="open" href="https://api.gnitafrica.com/">Open GENDA in browser</a>
+      <p class="url" id="url">https://api.gnitafrica.com/</p>
+    </section>
+
+    <p class="foot">ZADOK DIGITAL SOLUTIONS · Support WhatsApp 079 309 3612</p>
+  </main>
+  <script>
+    (function () {
+      var LIVE = "https://api.gnitafrica.com/";
+      var qrImg =
+        "https://api.qrserver.com/v1/create-qr-code/?size=480x480&margin=12&ecc=M&data=" +
+        encodeURIComponent(LIVE);
+      document.getElementById("qr").src = qrImg;
+      document.getElementById("open").href = LIVE;
+      document.getElementById("url").textContent = LIVE;
+    })();
+  </script>
+</body>
+</html>
