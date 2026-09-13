@@ -12,10 +12,10 @@ const {
   tripCompletedEmail,
   tripCancelledEmail,
 } = require('../services/emailTemplates');
-const { subscriptionActive, sqlDateFilter, parseRouteCoordinates, formatPhoneDisplay, haversineKm } = require('../utils/helpers');
+const { sqlDateFilter, parseRouteCoordinates, formatPhoneDisplay, haversineKm } = require('../utils/helpers');
 const { enforceRiderEligibility } = require('../services/riderEligibilityService');
 const { buildReport, sendReport } = require('../services/reportService');
-const { GPS_FRESH_MS } = require('../constants/riderPresence');
+const { GPS_FRESH_MINUTES } = require('../constants/riderPresence');
 const { releaseStuckOffers } = require('../services/riderOnlineService');
 
 const {
@@ -98,10 +98,23 @@ const bookRules = [
 const offerRules = [body('rider_id').isInt()];
 
 async function assertRiderAvailable(riderId, excludeRideId = null) {
+  // Use MySQL NOW() for GPS freshness — same clock as findNearbyRiders.
+  // JS Date parsing of MySQL datetimes caused false "stale GPS" 409s on cPanel.
   const [rider] = await query(
     `SELECT r.id, r.user_id, r.is_online, r.is_verified, r.subscription_expires_at, r.admin_free_access,
             r.subscription_status, r.current_lat, r.current_lng, r.last_location_at,
-            v.id AS vehicle_id
+            v.id AS vehicle_id,
+            (
+              r.last_location_at IS NOT NULL
+              AND r.last_location_at >= DATE_SUB(NOW(), INTERVAL ? MINUTE)
+            ) AS gps_fresh,
+            (
+              IFNULL(r.admin_free_access, 0) = 1
+              OR (
+                r.subscription_expires_at IS NOT NULL
+                AND r.subscription_expires_at >= NOW()
+              )
+            ) AS sub_ok
      FROM riders r
      LEFT JOIN vehicles v ON v.id = (
        SELECT vv.id FROM vehicles vv
@@ -109,18 +122,16 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
        ORDER BY vv.id DESC LIMIT 1
      )
      WHERE r.id = ?`,
-    [riderId]
+    [GPS_FRESH_MINUTES, riderId]
   );
   if (!rider) {
     return { ok: false, reason: 'This rider is not available right now', code: 'rider_missing' };
   }
 
-  const subOk =
-    Number(rider.admin_free_access) === 1 || subscriptionActive(rider.subscription_expires_at);
   const status = String(rider.subscription_status || '').toLowerCase();
 
   // Align with nearby: blocked is hard-fail; suspended is OK if expiry/free still valid
-  if (status === 'blocked' || !subOk) {
+  if (status === 'blocked' || !Number(rider.sub_ok)) {
     return {
       ok: false,
       reason: 'This rider is not available right now. Choose another nearby rider.',
@@ -153,15 +164,12 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
       code: 'rider_no_gps',
     };
   }
-  if (rider.last_location_at) {
-    const ageMs = Date.now() - new Date(rider.last_location_at).getTime();
-    if (Number.isFinite(ageMs) && ageMs > GPS_FRESH_MS) {
-      return {
-        ok: false,
-        reason: 'This rider GPS is stale — they may be offline. Choose another nearby rider.',
-        code: 'rider_stale_gps',
-      };
-    }
+  if (!Number(rider.gps_fresh)) {
+    return {
+      ok: false,
+      reason: 'This rider GPS is stale — they may be offline. Choose another nearby rider.',
+      code: 'rider_stale_gps',
+    };
   }
   const busySql = excludeRideId
     ? `SELECT id, status, passenger_id, offer_expires_at FROM rides
@@ -322,15 +330,36 @@ async function book(req, res) {
       );
     }
 
-    // Also free this passenger's abandoned accepted trips so they can book again
+    // Explicit new book: drop this passenger's unfinished pre-trip rides so they
+    // are not blocked by an abandoned accepted/arrived state (common 409 cause).
     await query(
       `UPDATE rides
-       SET status = 'cancelled', offer_status = 'abandoned'
+       SET status = 'cancelled', offer_status = 'superseded',
+           offer_expires_at = NULL
        WHERE passenger_id = ?
-         AND status IN ('accepted', 'rider_arrived')
-         AND created_at < DATE_SUB(NOW(), INTERVAL 90 MINUTE)`,
+         AND status IN ('accepted', 'rider_arrived')`,
       [req.user.id]
     );
+
+    // Live trip already underway — resume instead of creating a second booking
+    const [activeTrip] = await query(
+      `SELECT id FROM rides
+       WHERE passenger_id = ? AND status = 'in_progress'
+       ORDER BY id DESC LIMIT 1`,
+      [req.user.id]
+    );
+    if (activeTrip?.id) {
+      const ride = await loadRideDetail(activeTrip.id);
+      return ok(
+        res,
+        {
+          ride,
+          passenger_message: 'You already have a trip in progress.',
+          resumed: true,
+        },
+        'You already have a trip in progress.'
+      );
+    }
 
     const price = await calculateRidePrice(pickup_lat, pickup_lng, dropoff_lat, dropoff_lng);
     const availability = await assertRiderAvailable(preferredRiderId);
@@ -351,7 +380,7 @@ async function book(req, res) {
           'Waiting for the rider to approve your request…'
         );
       }
-      return fail(res, availability.reason, 409);
+      return fail(res, availability.reason, 409, { code: availability.code });
     }
     // Riders may also book as passengers, but not request themselves
     if (Number(availability.rider.user_id) === Number(req.user.id)) {

@@ -80,12 +80,13 @@ async function releaseStuckOffers(riderId) {
     released += stuckRequested.length;
   }
 
-  // Abandoned accepted / arrived trips (rider never started / passenger left)
+  // Abandoned accepted / arrived trips (rider never started / passenger left).
+  // 30 min — shorter than before so riders stop looking "busy" forever.
   const stuckActive = await query(
     `SELECT id FROM rides
      WHERE rider_id = ?
        AND status IN ('accepted', 'rider_arrived')
-       AND created_at < DATE_SUB(NOW(), INTERVAL 90 MINUTE)`,
+       AND created_at < DATE_SUB(NOW(), INTERVAL 30 MINUTE)`,
     [riderId]
   );
   if (stuckActive.length) {
@@ -95,7 +96,7 @@ async function releaseStuckOffers(riderId) {
            offer_expires_at = NULL
        WHERE rider_id = ?
          AND status IN ('accepted', 'rider_arrived')
-         AND created_at < DATE_SUB(NOW(), INTERVAL 90 MINUTE)`,
+         AND created_at < DATE_SUB(NOW(), INTERVAL 30 MINUTE)`,
       [riderId]
     );
     released += stuckActive.length;

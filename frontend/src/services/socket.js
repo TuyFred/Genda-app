@@ -113,7 +113,6 @@ function attachTransportGuards(s) {
 export function getSocket() {
   bindPageLifecycle();
   if (!socket) {
-    const authPayload = { token: cachedAuthToken || '' };
     socket = io(SOCKET_URL, {
       path: '/socket.io',
       transports: ['polling'],
@@ -127,13 +126,20 @@ export function getSocket() {
       reconnectionDelayMax: 15000,
       timeout: 20000,
       withCredentials: false,
-      auth: authPayload,
+      // Sync callback only (no AsyncStorage). Keeps token fresh without delaying CONNECT.
+      auth: (cb) => {
+        cb({ token: cachedAuthToken || '' });
+      },
       query: cachedAuthToken ? { token: cachedAuthToken } : {},
     });
     attachTransportGuards(socket);
     bumpGeneration();
   } else if (!socket.connected && cachedAuthToken) {
     try {
+      if (socket.io?.opts) {
+        socket.io.opts.auth = { token: cachedAuthToken };
+        socket.io.opts.query = { token: cachedAuthToken };
+      }
       socket.connect();
     } catch {
       softResetSocket('connect-throw');
