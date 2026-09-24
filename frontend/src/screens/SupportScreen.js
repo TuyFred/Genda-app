@@ -76,7 +76,7 @@ export default function SupportScreen({ navigation }) {
         </TouchableOpacity>
 
         <View style={{ height: 32 }} />
-        <AppFooter />
+        <AppFooter navigation={navigation} />
       </ScrollView>
     </View>
   );

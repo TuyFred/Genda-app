@@ -258,7 +258,7 @@ export default function LandingHomeScreen({ navigation }) {
           )}
         </View>
 
-        <AppFooter />
+        <AppFooter navigation={navigation} />
       </ScrollView>
 
       <SocialFab />

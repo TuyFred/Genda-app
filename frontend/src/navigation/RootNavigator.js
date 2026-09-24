@@ -27,6 +27,7 @@ import AdminDashboardScreen from '../screens/AdminDashboardScreen';
 import RiderSubscribeScreen from '../screens/RiderSubscribeScreen';
 import RiderDocumentsScreen from '../screens/RiderDocumentsScreen';
 import VerifyEmailScreen from '../screens/VerifyEmailScreen';
+import PrivacyPolicyScreen from '../screens/PrivacyPolicyScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -225,6 +226,7 @@ function buildLinking() {
         VerifyEmail: 'verify-email',
         Support: 'support',
         Notifications: 'notifications',
+        PrivacyPolicy: 'privacy-policy',
         Main: {
           path: 'app',
           screens: {
@@ -279,6 +281,7 @@ export default function RootNavigator() {
             />
             <Stack.Screen name="Support" component={SupportScreen} />
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
+            <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} options={{ title: 'Privacy Policy' }} />
           </>
         ) : (
           <>
@@ -328,6 +331,7 @@ export default function RootNavigator() {
               component={RiderDocumentsScreen}
               options={{ headerShown: false }}
             />
+            <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} options={{ title: 'Privacy Policy' }} />
           </>
         )}
       </Stack.Navigator>

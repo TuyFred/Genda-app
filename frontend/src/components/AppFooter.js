@@ -4,10 +4,17 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { Colors, COMPANY, SUPPORT_PHONE_DISPLAY } from '../constants/brand';
 import { useLanguage } from '../context/LanguageContext';
 import { openWhatsAppSupport, openSupportCall } from '../utils/openLinks';
+import { appNavigate } from '../utils/nav';
 
-export default function AppFooter() {
+export default function AppFooter({ navigation }) {
   const { t } = useLanguage();
   const year = new Date().getFullYear();
+
+  const goPrivacy = () => {
+    if (navigation) {
+      appNavigate(navigation, 'PrivacyPolicy');
+    }
+  };
 
   return (
     <View style={styles.footer}>
@@ -33,6 +40,17 @@ export default function AppFooter() {
         <TouchableOpacity style={styles.supportBtn} onPress={() => openSupportCall()} activeOpacity={0.85}>
           <Text style={styles.supportLabel}>{t('contactSupport')}</Text>
           <Text style={styles.phone}>{SUPPORT_PHONE_DISPLAY}</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Legal links */}
+      <View style={styles.legalRow}>
+        <TouchableOpacity onPress={goPrivacy} activeOpacity={0.75}>
+          <Text style={styles.legalLink}>Privacy Policy</Text>
+        </TouchableOpacity>
+        <Text style={styles.legalSep}>·</Text>
+        <TouchableOpacity onPress={goPrivacy} activeOpacity={0.75}>
+          <Text style={styles.legalLink}>Terms of Service</Text>
         </TouchableOpacity>
       </View>
 
@@ -111,4 +129,21 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   copy: { color: 'rgba(255,255,255,0.4)', fontSize: 10, textAlign: 'center', lineHeight: 14 },
+  legalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+    marginTop: 2,
+  },
+  legalLink: {
+    color: 'rgba(123,97,255,0.9)',
+    fontSize: 11,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  legalSep: {
+    color: 'rgba(255,255,255,0.3)',
+    fontSize: 11,
+  },
 });
