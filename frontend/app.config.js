@@ -10,7 +10,7 @@ export default {
   expo: {
     name: 'GENDA',
     slug: 'genda',
-    version: '1.0.3',
+    version: '1.0.4',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
@@ -53,7 +53,7 @@ export default {
     },
     android: {
       package: 'rw.genda.app',
-      versionCode: 21,
+      versionCode: 22,
       softwareKeyboardLayoutMode: 'resize',
       permissions: [
         'ACCESS_COARSE_LOCATION',
@@ -124,10 +124,10 @@ export default {
         'expo-build-properties',
         {
           android: {
-            compileSdkVersion: 35,
-            targetSdkVersion: 35,
+            compileSdkVersion: 36,
+            targetSdkVersion: 36,
             minSdkVersion: 24,
-            buildToolsVersion: '35.0.0',
+            buildToolsVersion: '36.0.0',
             manifestQueries: {
               package: [
                 'com.google.android.apps.maps',
@@ -189,6 +189,6 @@ export default {
     updates: {
       fallbackToCacheTimeout: 0,
     },
-    runtimeVersion: '1.0.3',
+    runtimeVersion: '1.0.4',
   },
 };
