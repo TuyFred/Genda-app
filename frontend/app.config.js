@@ -10,7 +10,7 @@ export default {
   expo: {
     name: 'GENDA',
     slug: 'genda',
-    version: '1.0.5',
+    version: '1.0.6',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
@@ -53,7 +53,7 @@ export default {
     },
     android: {
       package: 'rw.genda.app',
-      versionCode: 11,
+      versionCode: 12,
       softwareKeyboardLayoutMode: 'resize',
       permissions: [
         'ACCESS_COARSE_LOCATION',
@@ -61,13 +61,18 @@ export default {
         'FOREGROUND_SERVICE',
         'FOREGROUND_SERVICE_LOCATION',
         'CAMERA',
-        'READ_MEDIA_IMAGES',
-        'READ_EXTERNAL_STORAGE',
         'POST_NOTIFICATIONS',
       ],
+      // Photo/video gallery access is not needed: Android Photo Picker + Camera only.
+      // Blocking these avoids Play Console "photo and video permissions" declaration errors.
       blockedPermissions: [
         'com.google.android.gms.permission.AD_ID',
         'ACCESS_BACKGROUND_LOCATION',
+        'READ_MEDIA_IMAGES',
+        'READ_MEDIA_VIDEO',
+        'READ_MEDIA_VISUAL_USER_SELECTED',
+        'READ_EXTERNAL_STORAGE',
+        'WRITE_EXTERNAL_STORAGE',
       ],
       adaptiveIcon: {
         foregroundImage: './assets/android-icon-foreground.png',
@@ -115,9 +120,9 @@ export default {
       [
         'expo-image-picker',
         {
-          photosPermission:
-            'Allow GENDA to access your photos to upload documents and payment proof.',
-          cameraPermission: 'Allow GENDA to take photos of documents and payment proof.',
+          // System photo picker does not require broad gallery read permission.
+          photosPermission: false,
+          cameraPermission: 'Allow GENDA to take photos of ID documents and payment proof.',
         },
       ],
       [
@@ -189,6 +194,6 @@ export default {
     updates: {
       fallbackToCacheTimeout: 0,
     },
-    runtimeVersion: '1.0.5',
+    runtimeVersion: '1.0.6',
   },
 };

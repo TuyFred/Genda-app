@@ -11,6 +11,8 @@ const {
   isValidE164,
   resolveLoginIdentifier,
   looksLikeEmail,
+  isStrongPassword,
+  passwordPolicyMessage,
 } = require('../utils/helpers');
 const { processReferral } = require('../services/referralService');
 const { sendEmail, isConfigured: brevoReady } = require('../services/emailService');
@@ -44,7 +46,11 @@ async function sanitizeAvatarUrl(user) {
 const registerRules = [
   body('full_name').trim().isLength({ min: 2 }).withMessage('Full name required'),
   body('phone').trim().notEmpty().isLength({ min: 8 }).withMessage('Phone number is required'),
-  body('password').isLength({ min: 6 }).withMessage('Password min 6 characters'),
+  body('password')
+    .isLength({ min: 8 })
+    .withMessage('Password min 8 characters')
+    .custom((v) => isStrongPassword(v))
+    .withMessage(passwordPolicyMessage()),
   body('role').optional().isIn(['passenger', 'rider']),
   body('email').isEmail().withMessage('A valid email is required to verify your account'),
   body('referral_code').optional({ nullable: true }).isString(),
@@ -60,7 +66,11 @@ const forgotRules = [body('username').trim().notEmpty()];
 const resetRules = [
   body('username').trim().notEmpty(),
   body('code').trim().notEmpty(),
-  body('new_password').isLength({ min: 6 }),
+  body('new_password')
+    .isLength({ min: 8 })
+    .withMessage('Password min 8 characters')
+    .custom((v) => isStrongPassword(v))
+    .withMessage(passwordPolicyMessage()),
 ];
 
 const verifyRules = [
@@ -474,7 +484,12 @@ const updateMeRules = [
   body('phone').optional({ nullable: true }).isString().isLength({ min: 9 }),
   body('email').optional({ nullable: true }).isEmail(),
   body('current_password').optional({ nullable: true }).isString(),
-  body('new_password').optional({ nullable: true }).isLength({ min: 6 }),
+  body('new_password')
+    .optional({ nullable: true })
+    .isLength({ min: 8 })
+    .withMessage('Password min 8 characters')
+    .custom((v) => !v || isStrongPassword(v))
+    .withMessage(passwordPolicyMessage()),
 ];
 
 async function riderCanEditIdentity(userId) {

@@ -14,3 +14,10 @@ ios/
 *.jks
 *.p12
 *.key
+*.apk
+*.aab
+eas-gradle.log
+eas-gradle.txt
+eas-log-url.txt
+expo-go-qr.*
+expo-qr.png

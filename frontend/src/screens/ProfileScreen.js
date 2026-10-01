@@ -11,7 +11,6 @@ import {
   TextInput,
   Switch,
 } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect } from '@react-navigation/native';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
@@ -91,11 +90,7 @@ export default function ProfileScreen({ navigation }) {
 
   const pickPhoto = async () => {
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert(t('permission'), t('photoPermissionNeeded'));
-        return;
-      }
+      // System photo picker — no broad gallery permission (Play Store safe).
       const result = await launchImageLibrary({
         quality: 0.75,
         allowsEditing: true,
@@ -105,7 +100,7 @@ export default function ProfileScreen({ navigation }) {
       setPendingPhoto(result.assets[0]);
       setAvatarBroken(false);
     } catch (err) {
-      Alert.alert(t('error'), err.message);
+      Alert.alert(t('error'), err.message || t('photoPermissionNeeded'));
     }
   };
 

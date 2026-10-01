@@ -15,7 +15,7 @@ module.exports = {
   },
   jwt: {
     secret: process.env.JWT_SECRET || 'kigalimoto_dev_secret',
-    expiresIn: process.env.JWT_EXPIRES_IN || '30d',
+    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
   },
   googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
   brevoApiKey: process.env.BREVO_API_KEY || '',

@@ -95,8 +95,12 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
         onClose();
       } else if (mode === 'register') {
         const phone = normalizeE164(form.phone);
-        if (!form.full_name || !phone || !form.email?.trim() || form.password.length < 6) {
+        if (!form.full_name || !phone || !form.email?.trim() || form.password.length < 8) {
           flash('error', t('namePhoneEmailPassword'));
+          return;
+        }
+        if (!/[A-Za-z]/.test(form.password) || !/\d/.test(form.password)) {
+          flash('error', t('passwordPolicy'));
           return;
         }
         if (!isValidPhone(phone) || looksLikeEmail(form.phone)) {

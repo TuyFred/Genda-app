@@ -11,22 +11,32 @@ function verifyToken(token) {
 }
 
 async function hashPassword(password) {
-  return bcrypt.hash(password, 10);
+  return bcrypt.hash(password, 12);
 }
 
 async function comparePassword(password, hash) {
   return bcrypt.compare(password, hash);
 }
 
-function generateReferralCode(name = 'KM') {
-  const prefix = String(name).replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'KM';
-  const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
-  return `${prefix}${suffix}`;
+/** Strong password: 8+ chars, at least one letter and one number. */
+function isStrongPassword(password) {
+  const p = String(password || '');
+  return p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
+}
+
+function passwordPolicyMessage() {
+  return 'Password must be at least 8 characters and include a letter and a number';
 }
 
 function generateTempPassword() {
   const n = String(Math.floor(100000 + Math.random() * 900000));
-  return `Genda${n}`;
+  return `Genda${n}A`;
+}
+
+function generateReferralCode(name = 'KM') {
+  const prefix = String(name).replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'KM';
+  const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
+  return `${prefix}${suffix}`;
 }
 
 function generateConfirmationCode() {
@@ -186,6 +196,8 @@ module.exports = {
   verifyToken,
   hashPassword,
   comparePassword,
+  isStrongPassword,
+  passwordPolicyMessage,
   generateReferralCode,
   generateConfirmationCode,
   generateTempPassword,

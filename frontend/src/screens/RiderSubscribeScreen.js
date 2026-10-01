@@ -11,7 +11,6 @@ import {
   TextInput,
   RefreshControl,
 } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect } from '@react-navigation/native';
 import AppHeader from '../components/AppHeader';
 import { Colors } from '../constants/brand';
@@ -60,17 +59,17 @@ export default function RiderSubscribeScreen({ navigation }) {
   const pay = info?.payment_instructions || {};
 
   const pickProof = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert(t('permission'), t('photoPermissionNeeded'));
-      return;
+    try {
+      // System photo picker — no broad gallery permission (Play Store safe).
+      const result = await launchImageLibrary({
+        allowsEditing: true,
+        quality: 0.8,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      setPreview(result.assets[0]);
+    } catch (err) {
+      Alert.alert(t('error'), err?.message || t('photoPermissionNeeded'));
     }
-    const result = await launchImageLibrary({
-      allowsEditing: true,
-      quality: 0.8,
-    });
-    if (result.canceled || !result.assets?.[0]) return;
-    setPreview(result.assets[0]);
   };
 
   const onSubmitProof = async () => {

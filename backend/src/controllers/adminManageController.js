@@ -7,6 +7,8 @@ const {
   normalizeE164,
   isValidE164,
   sqlDateFilter,
+  isStrongPassword,
+  passwordPolicyMessage,
 } = require('../utils/helpers');
 const { notifyUser } = require('../services/notificationService');
 const { sendEmail } = require('../services/emailService');
@@ -47,9 +49,12 @@ function requiredForRole(role, body, isCreate) {
 }
 
 function canManageRole(actor, targetRole, action) {
+  // Only full admin may create/edit/deactivate other admins or managers.
+  if (['admin', 'manager'].includes(targetRole) && action !== 'view') {
+    return actor.role === 'admin';
+  }
   if (actor.role === 'admin') return true;
   if (actor.role !== 'manager') return false;
-  if (['admin', 'manager'].includes(targetRole)) return action === 'view';
   return ['view', 'create', 'edit', 'deactivate'].includes(action);
 }
 
@@ -167,6 +172,9 @@ async function createUser(req, res) {
   try {
     const role = String(req.body.role || 'passenger');
     if (!ROLES.includes(role)) return fail(res, 'Invalid role', 400);
+    if (['admin', 'manager'].includes(role) && req.user.role !== 'admin') {
+      return fail(res, 'Only an admin can create admin or manager accounts', 403);
+    }
     if (!canManageRole(req.user, role, 'create')) {
       return fail(res, 'You cannot create this role', 403);
     }
@@ -180,6 +188,9 @@ async function createUser(req, res) {
       return fail(res, 'Valid phone required with country code (e.g. +250 793 093 612)', 400);
     }
     const email = req.body.email ? String(req.body.email).trim().toLowerCase() : null;
+    if (!isStrongPassword(req.body.password)) {
+      return fail(res, passwordPolicyMessage(), 400);
+    }
     const passwordHash = await hashPassword(String(req.body.password));
     const myCode = generateReferralCode(req.body.full_name);
 
@@ -273,8 +284,16 @@ async function updateUser(req, res) {
     if (String(target.id) === String(req.user.id) && req.body.role && req.body.role !== target.role) {
       return fail(res, 'You cannot change your own role', 400);
     }
-    if (req.body.role && req.body.role !== target.role && req.user.role !== 'admin') {
-      return fail(res, 'Only admin can change roles', 403);
+    if (req.body.role && req.body.role !== target.role) {
+      if (req.user.role !== 'admin') {
+        return fail(res, 'Only admin can change roles', 403);
+      }
+      if (['admin', 'manager'].includes(req.body.role) && req.user.role !== 'admin') {
+        return fail(res, 'Only admin can assign admin or manager roles', 403);
+      }
+      if (!ROLES.includes(String(req.body.role))) {
+        return fail(res, 'Invalid role', 400);
+      }
     }
 
     const nextRole = req.body.role && ROLES.includes(req.body.role) ? req.body.role : target.role;
@@ -329,6 +348,9 @@ async function updateUser(req, res) {
     let newPassword = null;
     if (req.body.password && String(req.body.password).length >= 6) {
       newPassword = String(req.body.password);
+      if (!isStrongPassword(newPassword)) {
+        return fail(res, passwordPolicyMessage(), 400);
+      }
       sets.push('password_hash = ?');
       params.push(await hashPassword(newPassword));
     }
@@ -444,9 +466,12 @@ async function resetUserPassword(req, res) {
       return fail(res, 'You cannot reset this password', 403);
     }
     const password =
-      req.body.password && String(req.body.password).length >= 6
+      req.body.password && String(req.body.password).trim()
         ? String(req.body.password)
         : generateTempPassword();
+    if (!isStrongPassword(password)) {
+      return fail(res, passwordPolicyMessage(), 400);
+    }
     await query('UPDATE users SET password_hash = ? WHERE id = ?', [
       await hashPassword(password),
       target.id,
