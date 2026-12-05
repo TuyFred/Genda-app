@@ -3,7 +3,15 @@ const { query } = require('../config/db');
 const { ok, fail } = require('../utils/response');
 const config = require('../config');
 const { notifyUser } = require('../services/notificationService');
-const { findNearbyRiders, updateRiderLocation, toPublicNearbyRider } = require('../services/riderMatchingService');
+const {
+  findNearbyRiders,
+  updateRiderLocation,
+  toPublicNearbyRider,
+  countMatchableOnline,
+  explainRiderVisibility,
+  releaseExpiredOffersGlobal,
+  isInRwanda,
+} = require('../services/riderMatchingService');
 const {
   enforceRiderEligibility,
   docsReady,
@@ -16,7 +24,10 @@ async function nearby(req, res) {
   try {
     const lat = Number(req.query.lat);
     const lng = Number(req.query.lng);
-    const radius = Number(req.query.radius || 25);
+    let radius = Number(req.query.radius || 25);
+    if (!Number.isFinite(radius) || radius <= 0) radius = 25;
+    // Cap wide search so passengers still find motors across Kigali
+    if (radius < 40) radius = Math.max(radius, 40);
     const motoType = req.query.moto_type || null;
 
     if (Number.isNaN(lat) || Number.isNaN(lng)) {
@@ -24,24 +35,119 @@ async function nearby(req, res) {
     }
 
     const excludeIds = [];
+    let selfRiderId = null;
     if (req.user?.id) {
       const [me] = await query('SELECT id FROM riders WHERE user_id = ?', [req.user.id]);
-      if (me?.id) excludeIds.push(me.id);
+      if (me?.id) {
+        selfRiderId = me.id;
+        excludeIds.push(me.id);
+      }
     }
 
-    const riders = (await findNearbyRiders(lat, lng, radius, motoType, excludeIds)).map(
+    await releaseExpiredOffersGlobal();
+
+    let riders = (await findNearbyRiders(lat, lng, radius, motoType, excludeIds)).map(
       toPublicNearbyRider
     );
+    // Widen across Rwanda (~country diameter) so a real On-duty moto always appears
+    if (!riders.length) {
+      riders = (await findNearbyRiders(lat, lng, 250, motoType, excludeIds)).map(toPublicNearbyRider);
+      if (riders.length) radius = 250;
+    }
+    // Last resort: any matchable pin worldwide (wrong emulator GPS still shows for booking tests)
+    if (!riders.length) {
+      riders = (await findNearbyRiders(lat, lng, 20000, motoType, excludeIds)).map(toPublicNearbyRider);
+      if (riders.length) radius = Math.max(radius, Math.ceil(riders[0].distanceKm || 0));
+    }
+
+    const onlineElsewhere = await countMatchableOnline(excludeIds);
+    let emptyHint = null;
+    if (!riders.length) {
+      if (selfRiderId && onlineElsewhere === 0) {
+        emptyHint = 'self_or_none';
+      } else if (onlineElsewhere > 0) {
+        emptyHint = 'online_but_far';
+      } else {
+        emptyHint = 'none_online';
+      }
+    }
+
+    const farGps = riders.some((r) => !isInRwanda(r.current_lat, r.current_lng));
+
     return ok(res, {
       count: riders.length,
       riders,
+      radius_km: radius,
+      online_matchable: onlineElsewhere,
+      empty_hint: emptyHint,
+      self_excluded: !!selfRiderId,
+      rider_gps_outside_rwanda: farGps,
       message: riders.length
-        ? 'Nearby motors found. First listed arrives soonest.'
-        : 'No motors nearby right now.',
+        ? farGps
+          ? 'Motors found. Some rider GPS pins look outside Rwanda — ask rider to enable real phone location.'
+          : 'Nearby motors found. First listed arrives soonest.'
+        : emptyHint === 'online_but_far'
+          ? 'Motors are online but far from this pickup — move the pin or wait.'
+          : emptyHint === 'self_or_none'
+            ? 'No other motors nearby. If you are On duty, use a passenger account to test booking.'
+            : 'No motors nearby right now.',
     });
   } catch (err) {
     console.error('nearby error', err);
     return fail(res, 'Failed to find nearby riders', 500);
+  }
+}
+
+async function visibility(req, res) {
+  try {
+    const [rider] = await query('SELECT id FROM riders WHERE user_id = ?', [req.user.id]);
+    if (!rider) return fail(res, 'Rider profile not found', 404);
+    await releaseExpiredOffersGlobal();
+    const info = await explainRiderVisibility(rider.id);
+    return ok(res, info, info.message);
+  } catch (err) {
+    console.error('visibility', err);
+    return fail(res, 'Failed to check visibility', 500);
+  }
+}
+
+/** Public counts — no names/phones. Use to verify On-duty riders are matchable. */
+async function presenceStats(req, res) {
+  try {
+    await releaseExpiredOffersGlobal();
+    const [online] = await query(`SELECT COUNT(*) AS n FROM riders WHERE is_online = 1`);
+    const [withGps] = await query(
+      `SELECT COUNT(*) AS n FROM riders
+       WHERE is_online = 1 AND current_lat IS NOT NULL AND current_lng IS NOT NULL`
+    );
+    const matchable = await countMatchableOnline([]);
+    const nearby80 = await findNearbyRiders(-1.9441, 30.0619, 80, null, []);
+    const nearestAll = await findNearbyRiders(-1.9441, 30.0619, 20000, null, []);
+    const nearest = nearestAll[0] || null;
+    const nearestKm = nearest?.distanceKm ?? null;
+    const nearestInRwanda = nearest
+      ? isInRwanda(nearest.current_lat, nearest.current_lng)
+      : null;
+    return ok(res, {
+      api_fix: 'nearby-visibility-1.5.4',
+      online: Number(online?.n || 0),
+      with_gps: Number(withGps?.n || 0),
+      matchable,
+      nearby_kigali_sample: nearby80.length,
+      nearest_km_from_kigali: nearestKm,
+      nearest_in_rwanda: nearestInRwanda,
+      tip:
+        matchable === 0
+          ? 'No matchable On-duty riders. Check verified + subscription + vehicle + GPS.'
+          : !nearestInRwanda
+            ? `Matchable rider GPS is outside Rwanda (~${nearestKm} km from Kigali). Rider must use real phone GPS in Rwanda.`
+            : nearestKm != null && nearestKm > 80
+              ? `Matchable rider is ~${nearestKm} km from central Kigali — still bookable; open Book with your live pickup.`
+              : 'Matchable riders exist near Kigali — passengers should see them.',
+    });
+  } catch (err) {
+    console.error('presenceStats', err);
+    return fail(res, 'Failed to read presence', 500);
   }
 }
 
@@ -103,7 +209,14 @@ async function setOnline(req, res) {
       await query('UPDATE riders SET last_location_at = NOW() WHERE id = ?', [rider.id]);
     }
 
-    const visible = !!(is_online && hasGps);
+    const visibilityInfo = is_online
+      ? await explainRiderVisibility(rider.id)
+      : { visible: false, reasons: ['off_duty'], message: 'You are Off duty.' };
+    const visible = !!visibilityInfo.visible;
+    const gpsInRwanda = hasGps ? isInRwanda(useLat, useLng) : false;
+    if (is_online && hasGps && !gpsInRwanda) {
+      visibilityInfo.reasons = [...(visibilityInfo.reasons || []), 'gps_outside_rwanda'];
+    }
 
     const io = req.app.get('io');
     if (io) {
@@ -123,6 +236,7 @@ async function setOnline(req, res) {
         lng: hasGps ? useLng : null,
         needs_gps: !!(is_online && !hasGps),
         visible_to_passengers: visible,
+        hide_reasons: visibilityInfo.reasons || [],
       };
       io.emit('rider:status', dutyPayload);
       io.to(`rider:${rider.id}`).emit('rider:duty', dutyPayload);
@@ -141,9 +255,12 @@ async function setOnline(req, res) {
 
     const msg = !is_online
       ? 'You are Off duty.'
-      : visible
-        ? 'You are On duty. Passengers nearby can see you.'
-        : 'You are On duty, but GPS is missing — allow location so passengers can see you.';
+      : hasGps && !gpsInRwanda
+        ? 'You are On duty, but GPS is outside Rwanda. Turn on real phone location in Rwanda so passengers can find you.'
+        : visible
+          ? 'You are On duty. Passengers nearby can see you.'
+          : visibilityInfo.message ||
+            'You are On duty, but passengers cannot see you yet — check GPS and try again.';
 
     return ok(
       res,
@@ -152,8 +269,10 @@ async function setOnline(req, res) {
         is_online: !!is_online,
         rider: fresh || { ...rider, is_online: is_online ? 1 : 0 },
         needs_gps: !!(is_online && !hasGps),
-        visible_to_passengers: visible,
-        matchable: visible,
+        gps_in_rwanda: gpsInRwanda,
+        visible_to_passengers: visible && (!hasGps || gpsInRwanda),
+        matchable: visible && (!hasGps || gpsInRwanda),
+        hide_reasons: visibilityInfo.reasons || [],
       },
       msg
     );
@@ -548,6 +667,8 @@ async function submitForApproval(req, res) {
 
 module.exports = {
   nearby,
+  visibility,
+  presenceStats,
   setOnline,
   updateLocation,
   subscribe,

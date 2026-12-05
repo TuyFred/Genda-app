@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,15 +10,15 @@ import {
   Alert,
   ActivityIndicator,
   ScrollView,
+  Image,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { Colors } from '../constants/brand';
 import { Radius, Button, elevation } from '../constants/theme';
 import LanguageSwitcher from '../components/LanguageSwitcher';
-import CompanyLogo from '../components/CompanyLogo';
 import { localizedError } from '../utils/errors';
-import { normalizeLoginId, looksLikeEmail, normalizeE164, isValidPhone } from '../utils/phone';
+import { normalizeLoginId } from '../utils/phone';
 
 export default function LoginScreen({ navigation }) {
   const { login } = useAuth();
@@ -26,29 +26,23 @@ export default function LoginScreen({ navigation }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const loginLock = useRef(false);
 
   const onLogin = async () => {
+    if (loginLock.current) return;
     const id = normalizeLoginId(username);
-    if (!id) {
-      Alert.alert(t('loginFailed'), t('loginIdInvalid'));
+    if (!id || !password) {
+      Alert.alert(t('error'), t('usernamePasswordRequired'));
       return;
     }
-    if (!password) {
-      Alert.alert(t('loginFailed'), t('passwordRequired'));
-      return;
-    }
-    const asEmail = looksLikeEmail(id);
-    const asPhone = isValidPhone(normalizeE164(id)) || isValidPhone(id);
-    if (!asEmail && !asPhone && !/^\+?\d{8,15}$/.test(String(id).replace(/[\s-]/g, ''))) {
-      Alert.alert(t('loginFailed'), t('loginIdInvalid'));
-      return;
-    }
+    loginLock.current = true;
     setLoading(true);
     try {
       await login(id, password);
     } catch (err) {
       Alert.alert(t('loginFailed'), localizedError(t, err?.response?.data?.message || err.message));
     } finally {
+      loginLock.current = false;
       setLoading(false);
     }
   };
@@ -62,7 +56,7 @@ export default function LoginScreen({ navigation }) {
         <TouchableOpacity onPress={() => navigation.navigate('Landing')} style={{ marginBottom: 12 }}>
           <Text style={{ color: Colors.secondary, fontWeight: '700' }}>{t('backHome')}</Text>
         </TouchableOpacity>
-        <CompanyLogo size={96} framed style={styles.appIcon} />
+        <Image source={require('../../assets/app-logo.png')} style={styles.appIcon} />
         <Text style={styles.brand}>{t('appName')}</Text>
         <Text style={styles.tagline}>{t('tagline')}</Text>
         <LanguageSwitcher variant="compact" style={styles.lang} />
@@ -90,7 +84,7 @@ export default function LoginScreen({ navigation }) {
 
           <TouchableOpacity style={styles.btn} onPress={onLogin} disabled={loading}>
             {loading ? (
-              <ActivityIndicator color="#fff" />
+              <ActivityIndicator color={Colors.onCta} />
             ) : (
               <Text style={styles.btnText}>{t('signIn')}</Text>
             )}
@@ -112,7 +106,7 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'web'
       ? {
           // @ts-ignore web-only
-          backgroundImage: 'linear-gradient(160deg, #E8E4FF 0%, #F7F8FC 42%, #FFF8E8 100%)',
+          backgroundImage: 'linear-gradient(160deg, #E8EEF8 0%, #F5F7FB 45%, #FFF8E0 100%)',
           minHeight: '100vh',
         }
       : null),
@@ -120,30 +114,32 @@ const styles = StyleSheet.create({
   scroll: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingVertical: 28,
-    paddingHorizontal: 18,
+    padding: 24,
     width: '100%',
-    maxWidth: 440,
+    maxWidth: 480,
     alignSelf: 'center',
   },
   appIcon: {
-    marginBottom: 12,
+    width: 96,
+    height: 96,
+    borderRadius: 22,
     alignSelf: 'center',
+    marginBottom: 12,
+    ...elevation(1),
   },
   brand: {
-    fontSize: 28,
-    fontWeight: '800',
+    fontSize: 36,
+    fontWeight: '700',
     color: Colors.primary,
     textAlign: 'center',
-    letterSpacing: -0.4,
-    marginTop: 4,
+    letterSpacing: -0.5,
   },
   tagline: {
-    fontSize: 14,
+    fontSize: 15,
     color: Colors.muted,
     textAlign: 'center',
-    marginBottom: 8,
-    fontWeight: '600',
+    marginBottom: 12,
+    marginTop: 8,
   },
   lang: { marginBottom: 24 },
   card: {
@@ -172,14 +168,14 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
   },
   btn: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.cta,
     height: Button.height,
     borderRadius: Button.radius,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 24,
   },
-  btnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  btnText: { color: Colors.onCta, fontSize: 16, fontWeight: '800' },
   link: {
     color: Colors.secondary,
     textAlign: 'center',

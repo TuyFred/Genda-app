@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { Colors } from '../constants/brand';
 import LanguageSwitcher from './LanguageSwitcher';
-import CompanyLogo from './CompanyLogo';
+import GendaLogo from './GendaLogo';
 import SocialIconRow from './SocialIconRow';
 import { useLanguage } from '../context/LanguageContext';
 import { appNavigate } from '../utils/nav';
@@ -51,7 +51,7 @@ export default function BurgerMenu({
         <Pressable style={styles.backdrop} onPress={onClose} />
         <Animated.View style={[styles.drawer, { transform: [{ translateX: slide }] }]}>
           <ScrollView contentContainerStyle={styles.content}>
-            <CompanyLogo size={52} style={styles.logoImg} />
+            <GendaLogo size={52} style={styles.logoImg} />
             <Text style={styles.logo}>{t('appName')}</Text>
             <Text style={styles.tag}>{t('tagline')}</Text>
 

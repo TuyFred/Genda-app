@@ -1,21 +1,9 @@
-# GENDA on api.gnitafrica.com
+# Retired host
 
-Live host: **https://api.gnitafrica.com**
+`api.gnitafrica.com` is **no longer used**.
 
-Upload package: `deploy/genda-cpanel-api.zip`  
-Or folder: `deploy/cpanel-upload/`
+GENDA now hosts on:
 
-Full steps: **HOSTING.md**
+**https://genda.zadokds.com**
 
-### Must set on server `.env`
-
-```
-PUBLIC_URL=https://api.gnitafrica.com
-CORS_ORIGIN=https://api.gnitafrica.com
-```
-
-### Public links
-
-- Web app: https://api.gnitafrica.com/
-- Health: https://api.gnitafrica.com/health
-- QR for everyone: https://api.gnitafrica.com/qr
+See **[ZADOKDS.md](./ZADOKDS.md)** for DNS, cPanel, CORS, and the test QR.

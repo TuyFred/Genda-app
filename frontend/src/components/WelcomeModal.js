@@ -1,7 +1,7 @@
 import React from 'react';
 import { Modal, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Colors } from '../constants/brand';
-import CompanyLogo from './CompanyLogo';
+import GendaLogo from './GendaLogo';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -56,7 +56,7 @@ export default function WelcomeModal() {
     <Modal visible={welcomeVisible} transparent animationType="fade" onRequestClose={dismissWelcome}>
       <View style={styles.backdrop}>
         <View style={styles.card}>
-          <CompanyLogo size={56} style={styles.logo} />
+          <GendaLogo size={56} style={styles.logo} />
           <Text style={styles.brand}>{t('appName')}</Text>
           <Text style={styles.tag}>{t('tagline')}</Text>
           <View style={styles.rolePill}>

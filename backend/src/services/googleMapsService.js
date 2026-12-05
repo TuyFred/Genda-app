@@ -1,7 +1,7 @@
 const axios = require('axios');
 const { haversineKm } = require('../utils/helpers');
 
-const OSM_UA = { 'User-Agent': 'GENDA/1.0 (https://api.gnitafrica.com; Rwanda mobility)' };
+const OSM_UA = { 'User-Agent': 'GENDA/1.0 (https://genda.zadokds.com; Rwanda mobility)' };
 const NOMINATIM = 'https://nominatim.openstreetmap.org';
 const OSRM = 'https://router.project-osrm.org';
 const OVERPASS = 'https://overpass-api.de/api/interpreter';

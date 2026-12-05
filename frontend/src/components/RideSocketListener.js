@@ -4,7 +4,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useRideEvent } from '../context/RideEventContext';
 import { rideApi } from '../services/api';
 import { getSocket, onSocketGeneration } from '../services/socket';
-import { navigate } from '../navigation/navigationRef';
+import { navigate, navigationRef } from '../navigation/navigationRef';
 import { Colors } from '../constants/brand';
 
 /**
@@ -17,6 +17,42 @@ export default function RideSocketListener() {
   const { t } = useLanguage();
   const { showRideEvent } = useRideEvent();
   const seenRef = useRef(new Set());
+  const recoveredRef = useRef(false);
+
+  useEffect(() => {
+    if (!user?.id || !token) {
+      recoveredRef.current = false;
+      return undefined;
+    }
+    let cancelled = false;
+    let timer;
+    const openActive = (rideId, attempt = 0) => {
+      if (cancelled) return;
+      if (!navigationRef.isReady()) {
+        if (attempt < 8) timer = setTimeout(() => openActive(rideId, attempt + 1), 400);
+        return;
+      }
+      const current = navigationRef.getCurrentRoute?.();
+      if (current?.name === 'TrackRide' && String(current.params?.rideId) === String(rideId)) return;
+      navigate('TrackRide', { rideId });
+    };
+    (async () => {
+      try {
+        const { data } = await rideApi.mine({ active: 1, limit: 1 });
+        const ride = data?.data?.rides?.[0];
+        if (cancelled || !ride?.id || recoveredRef.current) return;
+        if (!['accepted', 'rider_arrived', 'in_progress'].includes(ride.status)) return;
+        recoveredRef.current = true;
+        openActive(ride.id);
+      } catch {
+        /* next launch can retry */
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [user?.id, token]);
 
   useEffect(() => {
     if (!user?.id || !token) return undefined;
@@ -109,7 +145,7 @@ export default function RideSocketListener() {
               primaryLabel: t('continue'),
               accent: Colors.danger,
             });
-            throw err;
+            // Do not rethrow — unhandled reject force-closes production APKs
           }
         },
         secondaryLabel: t('reject'),
@@ -125,7 +161,6 @@ export default function RideSocketListener() {
               primaryLabel: t('continue'),
               accent: Colors.danger,
             });
-            throw err;
           }
         },
       });

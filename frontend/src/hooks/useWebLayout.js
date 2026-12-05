@@ -57,19 +57,20 @@ export function useWebLayout() {
 }
 
 export function homeHeroHeight(width, height, isWeb = true) {
-  if (!isWeb) return Math.min(Math.round(height * 0.44), 360);
+  // Phone / Expo Go — taller hero so photos read well without heavy overlays
+  if (!isWeb) return Math.min(Math.round(height * 0.48), 380);
 
   const short = height < 700;
   const tiny = height < 560;
 
-  if (tiny) return Math.min(Math.round(height * 0.44), 280);
+  if (tiny) return Math.min(Math.round(height * 0.48), 300);
   if (short) {
-    if (width >= 960) return Math.min(Math.round(height * 0.48), 340);
-    return Math.min(Math.round(height * 0.46), 320);
+    if (width >= 960) return Math.min(Math.round(height * 0.5), 360);
+    return Math.min(Math.round(height * 0.5), 340);
   }
-  if (width >= 1280) return Math.min(Math.round(height * 0.52), 500);
-  if (width >= 960) return Math.min(Math.round(height * 0.5), 460);
-  if (width >= 720) return Math.min(Math.round(height * 0.46), 400);
-  if (width >= 480) return Math.min(Math.round(height * 0.44), 360);
-  return Math.min(Math.round(height * 0.54), 420);
+  if (width >= 1280) return Math.min(Math.round(height * 0.55), 520);
+  if (width >= 960) return Math.min(Math.round(height * 0.52), 480);
+  if (width >= 720) return Math.min(Math.round(height * 0.5), 420);
+  if (width >= 480) return Math.min(Math.round(height * 0.48), 380);
+  return Math.min(Math.round(height * 0.52), 400);
 }

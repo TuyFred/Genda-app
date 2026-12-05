@@ -16,7 +16,7 @@ const { privacyHtml, termsHtml } = require('./legalPages');
 const { seedIfEmpty } = require('./config/seed');
 const { isConfigured: brevoReady } = require('./services/emailService');
 
-const API_VERSION = '1.5.1';
+const API_VERSION = '1.5.4';
 const appRoot = path.join(__dirname, '..');
 const publicRoot = path.join(appRoot, 'public');
 const webCandidates = [
@@ -254,6 +254,11 @@ app.get('/health/web', (_req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/rides', rideRoutes);
+try {
+  require('./hotfix-online-riders').install(app);
+} catch (err) {
+  console.warn('[GENDA] hotfix-online-riders not loaded:', err.message);
+}
 app.use('/api/riders', riderRoutes);
 app.use('/api/deliveries', deliveryRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);

@@ -80,8 +80,15 @@ async function getBrowserGps() {
   return null;
 }
 
+function accurateEnough(coords, maxMeters) {
+  const meters = Number(coords?.accuracy);
+  return Number.isFinite(meters) && meters >= 0 && meters <= maxMeters;
+}
+
 /**
  * One-shot live GPS from the phone (or browser geolocation on web).
+ * Prefers a tight fix, but still returns a usable pin on Android when the
+ * first reading is coarse — otherwise map + booking never start.
  */
 export async function getPhoneGps() {
   const gate = await ensurePhoneGps();
@@ -93,11 +100,13 @@ export async function getPhoneGps() {
     return { ok: false, status: 'unavailable', coords: null };
   }
 
+  // Skip BestForNavigation on first pass — it hangs or OOMs on some low-end Androids.
   const accuracies = [
-    Location.Accuracy.BestForNavigation,
     Location.Accuracy.High,
     Location.Accuracy.Balanced,
+    Location.Accuracy.Low,
   ];
+  let best = null;
   for (const accuracy of accuracies) {
     try {
       const loc = await Location.getCurrentPositionAsync({
@@ -105,7 +114,18 @@ export async function getPhoneGps() {
         mayShowUserSettingsDialog: true,
       });
       const coords = toCoords(loc);
-      if (coords) return { ok: true, status: 'granted', coords };
+      if (!coords) continue;
+      const meters = Number(coords.accuracy);
+      if (
+        !best ||
+        (Number.isFinite(meters) && meters < Number(best.accuracy ?? 99999))
+      ) {
+        best = coords;
+      }
+      // Prefer a good fix when available
+      if (accurateEnough(coords, 250)) {
+        return { ok: true, status: 'granted', coords };
+      }
     } catch {
       /* try a looser accuracy */
     }
@@ -114,11 +134,21 @@ export async function getPhoneGps() {
   try {
     const last = await Location.getLastKnownPositionAsync();
     const coords = toCoords(last);
-    if (coords) return { ok: true, status: 'granted', coords };
+    if (coords) {
+      const meters = Number(coords.accuracy);
+      if (
+        !best ||
+        (Number.isFinite(meters) && meters < Number(best.accuracy ?? 99999))
+      ) {
+        best = coords;
+      }
+    }
   } catch {
     /* none */
   }
 
+  // Accept any valid pin so booking/map can proceed; UI can still refine via watch.
+  if (best) return { ok: true, status: 'granted', coords: best };
   return { ok: false, status: 'unavailable', coords: null };
 }
 
@@ -144,7 +174,7 @@ export async function watchPhoneGps(onChange, opts = {}) {
 
   return Location.watchPositionAsync(
     {
-      accuracy: opts.accuracy || Location.Accuracy.BestForNavigation,
+      accuracy: opts.accuracy || Location.Accuracy.High,
       timeInterval: opts.timeInterval || 2000,
       distanceInterval: opts.distanceInterval ?? 5,
       mayShowUserSettingsDialog: true,

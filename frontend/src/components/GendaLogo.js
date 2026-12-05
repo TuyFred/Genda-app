@@ -1,41 +1,70 @@
 import React from 'react';
-import { Image, StyleSheet, View, Platform } from 'react-native';
+import { Image, StyleSheet, View, Text, Platform } from 'react-native';
+import { Colors } from '../constants/brand';
+
+const MARK = require('../../assets/app-logo.png');
+const WORDMARK = require('../../assets/brand/genda-logo.png');
 
 /**
- * Official GENDA brand mark (logo already includes the word GENDA).
- * Prefer this alone — do not also render a "GENDA" text label next to it.
+ * Official GENDA brand mark.
+ * - mark: rounded app icon
+ * - wordmark: icon + GENDA + tagline (login/splash)
+ * - lockup: compact icon + GENDA text (headers)
  */
-export default function GendaLogo({ size = 40, style, variant = 'default' }) {
-  const isHero = variant === 'hero';
-  const radius = Math.round(size * (isHero ? 0.18 : 0.22));
+export default function GendaLogo({
+  variant = 'mark',
+  size = 40,
+  style,
+  framed = false,
+  light = false,
+}) {
+  if (variant === 'wordmark') {
+    const height = size;
+    const width = Math.round(height * (900 / 260));
+    return (
+      <Image
+        source={WORDMARK}
+        style={[{ width, height }, style]}
+        resizeMode="contain"
+        accessibilityLabel="GENDA"
+      />
+    );
+  }
+
+  if (variant === 'lockup') {
+    return (
+      <View style={[styles.lockup, style]}>
+        <Image source={MARK} style={{ width: size, height: size, borderRadius: size * 0.22 }} resizeMode="cover" />
+        <Text style={[styles.lockupText, light && styles.lockupLight, { fontSize: Math.max(13, size * 0.42) }]}>
+          GENDA
+        </Text>
+      </View>
+    );
+  }
 
   const img = (
     <Image
-      source={require('../../assets/brand/genda-logo.png')}
+      source={MARK}
       style={[
-        isHero ? styles.heroImg : styles.img,
-        {
-          width: size,
-          height: size,
-          borderRadius: radius,
-        },
-        !isHero ? style : null,
+        styles.mark,
+        { width: size, height: size, borderRadius: size * 0.22 },
+        !framed && style,
       ]}
       resizeMode="cover"
       accessibilityLabel="GENDA"
     />
   );
 
-  if (!isHero) return img;
+  if (!framed) return img;
 
   return (
     <View
       style={[
-        styles.heroWrap,
+        styles.frame,
         {
-          width: size,
-          height: size,
-          borderRadius: radius,
+          width: size + 16,
+          height: size + 16,
+          borderRadius: (size + 16) / 2,
         },
         style,
       ]}
@@ -46,31 +75,27 @@ export default function GendaLogo({ size = 40, style, variant = 'default' }) {
 }
 
 const styles = StyleSheet.create({
-  img: {
-    backgroundColor: '#0C0E16',
-    ...(Platform.OS === 'web'
-      ? { boxShadow: '0 6px 20px rgba(0,0,0,0.28)' }
-      : {
-          shadowColor: '#000',
-          shadowOpacity: 0.22,
-          shadowRadius: 10,
-          shadowOffset: { width: 0, height: 3 },
-        }),
+  mark: { backgroundColor: Colors.primaryDeep },
+  lockup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  lockupText: {
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    color: Colors.primary,
   },
-  heroImg: {
-    backgroundColor: '#0C0E16',
-  },
-  heroWrap: {
-    overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.28)',
+  lockupLight: { color: '#fff' },
+  frame: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: 'rgba(10, 42, 107, 0.08)',
     ...(Platform.OS === 'web'
-      ? { boxShadow: '0 10px 32px rgba(0,0,0,0.4)' }
+      ? { boxShadow: '0 8px 24px rgba(6,26,69,0.12)' }
       : {
-          shadowColor: '#000',
-          shadowOpacity: 0.35,
-          shadowRadius: 14,
-          shadowOffset: { width: 0, height: 6 },
+          shadowColor: '#061A45',
+          shadowOpacity: 0.12,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: 4 },
         }),
   },
 });

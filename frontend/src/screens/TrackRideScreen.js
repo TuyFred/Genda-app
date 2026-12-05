@@ -37,6 +37,8 @@ import { haversineKm } from '../utils/fare';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWebLayout } from '../hooks/useWebLayout';
 import { FontAwesome5 } from '@expo/vector-icons';
+import { localizedError } from '../utils/errors';
+import { confirmAction } from '../utils/confirm';
 const ARRIVE_METERS = 120;
 
 function parsePlace(value, fallbackName) {
@@ -132,6 +134,8 @@ export default function TrackRideScreen({ route, navigation }) {
   const rideRef = useRef(null);
   const lastOfferedRiderName = useRef(null);
   const expireTriggered = useRef(false);
+  const statusLock = useRef(false);
+  const [statusBusy, setStatusBusy] = useState(null);
   const lastRouteAt = useRef(0);
   const fittedKey = useRef('');
   const historyFitted = useRef('');
@@ -496,6 +500,7 @@ export default function TrackRideScreen({ route, navigation }) {
   const canEndTrip = ride?.status === 'in_progress' && nearDest;
 
   const endTrip = async () => {
+    if (statusLock.current) return;
     if (ride?.status !== 'in_progress') {
       showRideEvent({
         icon: '⚠️',
@@ -515,6 +520,8 @@ export default function TrackRideScreen({ route, navigation }) {
       });
       return;
     }
+    statusLock.current = true;
+    setStatusBusy('end');
     try {
       await rideApi.updateStatus(rideId, 'completed');
       await load();
@@ -529,22 +536,39 @@ export default function TrackRideScreen({ route, navigation }) {
       });
       showToast(t('tripCompleted'), 'success');
     } catch (err) {
-      const msg = err?.response?.data?.message || err.message;
+      const msg = localizedError(t, err?.response?.data?.message || err.message);
       showRideEvent({
         icon: '⚠️',
         title: t('error'),
         body: msg || t('cannotCompleteTooFar'),
         primaryLabel: t('continue'),
       });
+    } finally {
+      statusLock.current = false;
+      setStatusBusy(null);
     }
   };
 
   const cancelTrip = async () => {
+    if (statusLock.current) return;
+    const requested = ride?.status === 'requested';
+    const confirmed = await confirmAction({
+      title: requested ? t('cancelRequest') : t('cancelTrip'),
+      message: requested ? t('cancelRequestConfirm') : t('cancelTripConfirm'),
+      confirmLabel: t('yesCancel'),
+      cancelLabel: t('keepTrip'),
+    });
+    if (!confirmed || statusLock.current) return;
+    statusLock.current = true;
+    setStatusBusy('cancel');
     try {
       await rideApi.updateStatus(rideId, 'cancelled');
       navigation.navigate('Main', { screen: 'History' });
     } catch (err) {
-      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+      Alert.alert(t('error'), localizedError(t, err?.response?.data?.message || err.message));
+    } finally {
+      statusLock.current = false;
+      setStatusBusy(null);
     }
   };
 
@@ -826,6 +850,7 @@ export default function TrackRideScreen({ route, navigation }) {
         }
         fare={ride.estimated_price ?? fare}
         onCancel={cancelTrip}
+        cancelBusy={statusBusy === 'cancel'}
         onChooseAnother={() => {
           setChoosingAnother(true);
           setOfferNotice(null);
@@ -1231,19 +1256,31 @@ export default function TrackRideScreen({ route, navigation }) {
         )}
 
         {user?.role !== 'rider' && isActive && ride.status === 'requested' && (
-          <TouchableOpacity style={styles.cancel} onPress={cancelTrip}>
-            <Text style={styles.cancelText}>{t('cancelRequest')}</Text>
+          <TouchableOpacity
+            style={styles.cancel}
+            onPress={cancelTrip}
+            disabled={!!statusBusy}
+          >
+            {statusBusy === 'cancel' ? (
+              <ActivityIndicator color={Colors.danger || '#DC2626'} />
+            ) : (
+              <Text style={styles.cancelText}>{t('cancelRequest')}</Text>
+            )}
           </TouchableOpacity>
         )}
 
         {isActive && ride.status === 'in_progress' ? (
           <>
             <TouchableOpacity
-              style={[styles.btn, !canEndTrip && styles.btnDisabled]}
+              style={[styles.btn, (!canEndTrip || statusBusy) && styles.btnDisabled]}
               onPress={endTrip}
-              disabled={!canEndTrip}
+              disabled={!canEndTrip || !!statusBusy}
             >
-              <Text style={styles.btnText}>{t('endTrip')}</Text>
+              {statusBusy === 'end' ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.btnText}>{t('endTrip')}</Text>
+              )}
             </TouchableOpacity>
             {!canEndTrip ? (
               <Text style={styles.endHint}>{t('endTripNearDestHint')}</Text>

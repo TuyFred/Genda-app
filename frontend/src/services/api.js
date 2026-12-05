@@ -129,7 +129,8 @@ export const rideApi = {
 };
 
 export const riderApi = {
-  nearby: (lat, lng, motoType, radius = 25) =>
+  /** Wide default radius so On-duty motors across Kigali still appear on APK. */
+  nearby: (lat, lng, motoType, radius = 80) =>
     api.get('/riders/nearby', {
       params: { lat, lng, radius, moto_type: motoType || undefined },
     }),
@@ -305,11 +306,12 @@ export const mapsApi = {
     api.get('/maps/autocomplete', {
       params: { input, lat: bias?.lat || bias?.latitude, lng: bias?.lng || bias?.longitude },
     }),
-  placeDetails: (place_id) => api.get('/maps/place', { params: { place_id } }),
-  geocode: (address) => api.get('/maps/geocode', { params: { address } }),
-  reverseGeocode: (lat, lng) => api.get('/maps/geocode', { params: { lat, lng } }),
+  placeDetails: (place_id) => api.get('/maps/place', { params: { place_id }, timeout: 8000 }),
+  geocode: (address) => api.get('/maps/geocode', { params: { address }, timeout: 8000 }),
+  reverseGeocode: (lat, lng) =>
+    api.get('/maps/geocode', { params: { lat, lng }, timeout: 8000 }),
   nearby: (lat, lng) =>
-    api.get('/maps/nearby', { params: { lat, lng }, timeout: 25000 }),
+    api.get('/maps/nearby', { params: { lat, lng }, timeout: 8000 }),
 };
 
 export default api;

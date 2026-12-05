@@ -60,8 +60,8 @@ GENDA is a mobile platform for **motorcycle (moto) transport** in Rwanda. It wor
 
 - **Mobile app:** Android (APK / Play Store) — React Native / Expo
 - **Backend API:** Node.js — `https://api.gnitafrica.com`
-- **Web app:** `https://api.gnitafrica.com` (subdomain of zadokds.com)
-- **Maps:** OpenStreetMap + phone GPS (live tracking)
+- **Web app:** `https://api.gnitafrica.com`
+- **Maps:** Google Maps — live routes and tracking
 - **Real-time:** Socket.IO for ride updates and GPS
 - **Company:** ZADOK DIGITAL SOLUTIONS
 

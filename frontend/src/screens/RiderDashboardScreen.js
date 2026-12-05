@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -24,6 +24,8 @@ import { openWhatsAppSupport } from '../utils/whatsapp';
 import { useLanguage } from '../context/LanguageContext';
 import { rideStatusLabel, rideStatusColor } from '../utils/rideStatus';
 import { telLink, displayRwandaPhone } from '../utils/phone';
+import { localizedError } from '../utils/errors';
+import { confirmAction } from '../utils/confirm';
 import {
   canRiderGoOnDuty,
   riderIsOnline,
@@ -63,6 +65,7 @@ export default function RiderDashboardScreen({ navigation }) {
   const [stats, setStats] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [actionBusy, setActionBusy] = useState(null);
+  const actionLock = useRef(false);
   const [nowTick, setNowTick] = useState(Date.now());
 
   useFocusEffect(
@@ -253,7 +256,8 @@ export default function RiderDashboardScreen({ navigation }) {
   };
 
   const runAction = async (rideId, fn, successMsg, { goTrack } = {}) => {
-    if (actionBusy) return;
+    if (actionLock.current) return;
+    actionLock.current = true;
     setActionBusy(rideId);
     try {
       await fn();
@@ -261,10 +265,11 @@ export default function RiderDashboardScreen({ navigation }) {
       await loadRides();
       if (goTrack) navigation.navigate('TrackRide', { rideId });
     } catch (err) {
-      const msg = err?.response?.data?.message || err.message;
+      const msg = localizedError(t, err?.response?.data?.message || err.message);
       showToast(msg || t('error'), 'error');
       Alert.alert(t('error'), msg || t('error'));
     } finally {
+      actionLock.current = false;
       setActionBusy(null);
     }
   };
@@ -273,8 +278,18 @@ export default function RiderDashboardScreen({ navigation }) {
     runAction(item.id, () => rideApi.respond(item.id, 'accept'), t('rideAcceptedTitle'), {
       goTrack: true,
     });
-  const declineRide = (item) =>
-    runAction(item.id, () => rideApi.respond(item.id, 'reject'), t('rideDeclinedTitle'));
+  const declineRide = (item) => {
+    if (actionLock.current) return;
+    confirmAction({
+      title: t('reject'),
+      message: t('declineRequestConfirm'),
+      confirmLabel: t('reject'),
+      cancelLabel: t('keepTrip'),
+    }).then((yes) => {
+      if (!yes) return;
+      runAction(item.id, () => rideApi.respond(item.id, 'reject'), t('rideDeclinedTitle'));
+    });
+  };
 
   const done = Number(stats?.completed_trips ?? stats?.total_rides ?? rider?.total_rides ?? 0);
   const earnings = stats?.total_earnings ?? stats?.total_fare_rwf ?? rider?.total_earnings ?? 0;
@@ -341,7 +356,11 @@ export default function RiderDashboardScreen({ navigation }) {
             disabled={!!actionBusy}
             onPress={() => declineRide(item)}
           >
-            <Text style={styles.bigBtnText}>{t('reject')}</Text>
+            {actionBusy === item.id ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.bigBtnText}>{t('reject')}</Text>
+            )}
           </TouchableOpacity>
         </View>
       </View>

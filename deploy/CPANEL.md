@@ -48,7 +48,7 @@ cPanel → **Setup Node.js App** → Create:
 | Application mode | Production |
 | Application root | `genda-api` (the backend folder) |
 | Application URL | a subdomain, e.g. `api.yourdomain.com` |
-| Application startup file | `app.js` |
+| Application startup file | `src/server.js` |
 
 Then **Run NPM Install**.
 
@@ -121,7 +121,7 @@ Then build: `npm run build:android`
 | No “Setup Node.js App” | Hosting plan has no Node.js — ask to enable it or change host |
 | Import SQL error about CREATE DATABASE | Use `schema-cpanel.sql`, not `schema.sql` |
 | Access denied MySQL | User not added to the database, or wrong prefix name |
-| App 503 / won’t start | Check Node.js error log; confirm startup file is `app.js` |
+| App 503 / won’t start | Check Node.js error log; confirm startup file is `src/server.js` |
 | Live map / trip updates weak | Normal on some cPanel hosts; polling is enabled as fallback |
 | Uploads fail | `uploads` folder missing or not writable |
 

@@ -18,6 +18,7 @@ import PoiLayer from '../components/PoiLayer';
 import PlaceDetailsCard from '../components/PlaceDetailsCard';
 import useNearbyPlaces from '../hooks/useNearbyPlaces';
 import { FontAwesome5 } from '@expo/vector-icons';
+import { localizedError } from '../utils/errors';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { rideApi, riderApi } from '../services/api';
 import { getSocket } from '../services/socket';
@@ -89,6 +90,7 @@ export default function BookRideScreen({ navigation, route }) {
   const dropRef = useRef(drop);
   const pickupManualRef = useRef(false);
   const skipMapPress = useRef(false);
+  const bookLock = useRef(false);
   pickingRef.current = picking;
   pickupRef.current = pickup;
   dropRef.current = drop;
@@ -153,6 +155,9 @@ export default function BookRideScreen({ navigation, route }) {
       }
       watch = await watchPhoneGps((coords) => {
         if (cancelled) return;
+        // Keep a pin even on coarse Android fixes; prefer better accuracy when it arrives.
+        const meters = Number(coords.accuracy);
+        if (Number.isFinite(meters) && meters > 800) return;
         setMyLoc(coords);
         setGpsReady(true);
         if (!pickupManualRef.current) {
@@ -170,16 +175,19 @@ export default function BookRideScreen({ navigation, route }) {
   }, []);
 
   useEffect(() => {
-    if (!pickup || !estimate) return undefined;
+    if (!pickup) return undefined;
     const socket = getSocket();
     const refresh = async () => {
       try {
-        const { data } = await riderApi.nearby(pickup.latitude, pickup.longitude, null, 15);
-        setLiveRiders(data.data.riders || estimate?.nearby_riders || []);
+        const { data } = await riderApi.nearby(pickup.latitude, pickup.longitude, null, 80);
+        const list = data.data?.riders || [];
+        setLiveRiders(list.length ? list : estimate?.nearby_riders || []);
       } catch {
         /* ignore */
       }
     };
+    refresh();
+
     const onLoc = (p) => {
       if (!p?.rider_id || p.lat == null || p.lng == null) return;
       setLiveRiders((prev) => {
@@ -200,13 +208,13 @@ export default function BookRideScreen({ navigation, route }) {
     };
     socket.on('rider:location', onLoc);
     socket.on('rider:status', onStatus);
-    const interval = setInterval(refresh, 8000);
+    const interval = setInterval(refresh, 15000);
     return () => {
       socket.off('rider:location', onLoc);
       socket.off('rider:status', onStatus);
       clearInterval(interval);
     };
-  }, [pickup?.latitude, pickup?.longitude, estimate]);
+  }, [pickup?.latitude, pickup?.longitude, estimate?.nearby_riders]);
 
   const pickRider = (r) => {
     setSelectedRider(r);
@@ -217,7 +225,7 @@ export default function BookRideScreen({ navigation, route }) {
     setDetecting(true);
     try {
       const gps = await getPhoneGps();
-      if (!gps.ok) {
+      if (!gps.ok || !gps.coords) {
         Alert.alert(t('allowGpsTitle'), t('locationNeeded'));
         return;
       }
@@ -226,30 +234,37 @@ export default function BookRideScreen({ navigation, route }) {
       setPickupManual(false);
       setPickup(gps.coords);
       pickupRef.current = gps.coords;
-      const details = await reverseGeocodeDetails(gps.coords.latitude, gps.coords.longitude);
-      setPickupAddress(formatPlaceLabel(details) || t('yourLiveLocation'));
-      setPickupPlace({
-        name: t('yourLiveLocation'),
-        label: formatPlaceLabel(details),
-        cell: details?.cell,
-        sector: details?.sector,
-        district: details?.district,
-      });
-      if (!dropRef.current) {
-        setPicking('drop');
-        setSelectedPlace({
-          name: t('yourLiveLocation'),
-          cell: details?.cell,
-          sector: details?.sector,
-          district: details?.district,
-        });
-      }
+      // Don't block booking on slow geocode — pin first, label later
+      setPickupAddress(t('yourLiveLocation'));
+      setPickupPlace({ name: t('yourLiveLocation'), label: t('yourLiveLocation') });
       animateRegion(mapRef, { ...gps.coords, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA });
       if (dropRef.current) {
         planMotoTrip(gps.coords, dropRef.current);
       }
+      reverseGeocodeDetails(gps.coords.latitude, gps.coords.longitude)
+        .then((details) => {
+          if (!details) return;
+          setPickupAddress(formatPlaceLabel(details) || t('yourLiveLocation'));
+          setPickupPlace({
+            name: t('yourLiveLocation'),
+            label: formatPlaceLabel(details),
+            cell: details?.cell,
+            sector: details?.sector,
+            district: details?.district,
+          });
+          if (!dropRef.current) {
+            setPicking('drop');
+            setSelectedPlace({
+              name: t('yourLiveLocation'),
+              cell: details?.cell,
+              sector: details?.sector,
+              district: details?.district,
+            });
+          }
+        })
+        .catch(() => {});
     } catch (err) {
-      Alert.alert(t('error'), err.message);
+      Alert.alert(t('error'), err?.message || t('error'));
     } finally {
       setDetecting(false);
     }
@@ -534,12 +549,14 @@ export default function BookRideScreen({ navigation, route }) {
   };
 
   const onBook = async () => {
+    if (bookLock.current || booking) return;
     if (!pickup || !drop || !roadFare) return;
     const rider = previewRider || selectedRider;
     if (!rider?.rider_id) {
       Alert.alert(t('error'), t('selectRiderFirst'));
       return;
     }
+    bookLock.current = true;
     setBooking(true);
     try {
       const payload = {
@@ -558,7 +575,7 @@ export default function BookRideScreen({ navigation, route }) {
       const { data } = await rideApi.book(payload);
       const rideId = data?.data?.ride?.id;
       if (!rideId) {
-        Alert.alert(t('error'), data?.message || t('error'));
+        Alert.alert(t('error'), localizedError(t, data?.message || t('error')));
         return;
       }
       // Waiting-for-approval screen (green) — matches mockup
@@ -575,12 +592,12 @@ export default function BookRideScreen({ navigation, route }) {
       }
       Alert.alert(
         status === 409 ? t('chooseAnotherRider') || 'Choose another rider' : t('error'),
-        msg
+        localizedError(t, msg)
       );
       // Rider may have gone busy/offline — refresh nearby list for another request
       if (pickup) {
         riderApi
-          .nearby(pickup.latitude, pickup.longitude, null, 15)
+          .nearby(pickup.latitude, pickup.longitude, null, 80)
           .then(({ data }) => {
             setLiveRiders(data.data.riders || []);
             setSelectedRider(null);
@@ -589,6 +606,7 @@ export default function BookRideScreen({ navigation, route }) {
           .catch(() => {});
       }
     } finally {
+      bookLock.current = false;
       setBooking(false);
     }
   };

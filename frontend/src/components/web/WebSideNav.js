@@ -6,7 +6,7 @@ import { Colors } from '../../constants/brand';
 import { Radius, elevation } from '../../constants/theme';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
-import CompanyLogo from '../CompanyLogo';
+import GendaLogo from '../GendaLogo';
 import { appNavigate, MAIN_TABS } from '../../utils/nav';
 import { riderIsOnline } from '../../utils/riderDuty';
 import { useWebLayout } from '../../hooks/useWebLayout';
@@ -97,7 +97,7 @@ export default function WebSideNav({ mode = 'passenger' }) {
   return (
     <View style={[styles.rail, compactNav && styles.railCompact]}>
       <View style={styles.brand}>
-        <CompanyLogo size={compactNav ? 28 : 32} />
+        <GendaLogo size={compactNav ? 28 : 32} />
         <View style={{ flex: 1 }}>
           <Text style={styles.brandName}>{t('appName')}</Text>
           <Text style={styles.tagline} numberOfLines={1}>

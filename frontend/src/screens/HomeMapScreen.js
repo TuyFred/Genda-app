@@ -33,6 +33,7 @@ export default function HomeMapScreen({ navigation }) {
   const filterRef = useRef(null);
   const [location, setLocation] = useState(null);
   const [riders, setRiders] = useState([]);
+  const [nearbyHint, setNearbyHint] = useState('');
   const [filter, setFilter] = useState(null);
   const [loading, setLoading] = useState(true);
   const [gpsReady, setGpsReady] = useState(false);
@@ -64,7 +65,7 @@ export default function HomeMapScreen({ navigation }) {
     (async () => {
       const first = await getPhoneGps();
       if (cancelled) return;
-      if (!first.ok) {
+      if (!first.ok || !first.coords) {
         Alert.alert(t('allowGpsTitle'), t('locationPermissionMap'));
         setLoading(false);
         return;
@@ -130,7 +131,7 @@ export default function HomeMapScreen({ navigation }) {
     socket.on('rider:location', onLoc);
     socket.on('rider:status', onStatus);
     socket.on('connect', refreshNearby);
-    const interval = setInterval(refreshNearby, 8000);
+    const interval = setInterval(refreshNearby, 15000);
     return () => {
       socket.off('rider:location', onLoc);
       socket.off('rider:status', onStatus);
@@ -141,10 +142,18 @@ export default function HomeMapScreen({ navigation }) {
 
   const loadRiders = async (lat, lng, motoType) => {
     try {
-      const { data } = await riderApi.nearby(lat, lng, motoType);
-      setRiders(data.data.riders || []);
+      const { data } = await riderApi.nearby(lat, lng, motoType, 80);
+      const payload = data.data || {};
+      setRiders(payload.riders || []);
+      setNearbyHint(
+        payload.message ||
+          (payload.online_matchable > 0 && !(payload.riders || []).length
+            ? t('motorsOnlineFar')
+            : '')
+      );
     } catch (err) {
       console.log('nearby error', err?.message);
+      setNearbyHint('');
     }
   };
 
@@ -297,6 +306,9 @@ export default function HomeMapScreen({ navigation }) {
                 ? `${riders.length} ${t('motorsNearby')}`
                 : t('noMotors')}
             </Text>
+            {!riders.length && !!nearbyHint ? (
+              <Text style={styles.nearbyHint}>{nearbyHint}</Text>
+            ) : null}
             <FlatList
               data={riders}
               keyExtractor={(item) => String(item.rider_id)}
@@ -478,6 +490,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.onSurface,
     marginBottom: 12,
+  },
+  nearbyHint: {
+    color: Colors.muted,
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 10,
+    marginTop: -4,
   },
   riderCard: {
     width: 160,

@@ -117,9 +117,10 @@ function initSockets(io) {
     socket.on('rider:location', async (payload) => {
       try {
         let riderId = Number(payload?.rider_id);
-        const lat = payload?.lat;
-        const lng = payload?.lng;
-        if (lat == null || lng == null) return;
+        const lat = Number(payload?.lat);
+        const lng = Number(payload?.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        if (lat === 0 && lng === 0) return;
         if (user?.role === 'rider') {
           const [me] = await query('SELECT id FROM riders WHERE user_id = ?', [user.id]);
           if (!me) return;
@@ -131,18 +132,29 @@ function initSockets(io) {
 
         await updateRiderLocation(riderId, lat, lng);
 
-    const data = {
+        let rideId = Number(payload?.ride_id);
+        if (rideId) {
+          const [assigned] = await query(
+            `SELECT id FROM rides
+             WHERE id = ? AND rider_id = ?
+               AND status IN ('accepted', 'rider_arrived', 'in_progress')`,
+            [rideId, riderId]
+          );
+          rideId = assigned?.id || null;
+        }
+
+        const data = {
           rider_id: riderId,
           lat,
           lng,
-          ride_id: payload.ride_id || null,
+          ride_id: rideId,
           is_online: payload.is_online != null ? !!payload.is_online : undefined,
           at: new Date().toISOString(),
         };
 
         io.emit('rider:location', data);
-        if (payload.ride_id) {
-          io.to(`ride:${payload.ride_id}`).emit('ride:location', data);
+        if (rideId) {
+          io.to(`ride:${rideId}`).emit('ride:location', data);
         }
       } catch (err) {
         console.error('socket rider:location error', err.message);

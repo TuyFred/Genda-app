@@ -1,20 +1,24 @@
 export const Colors = {
-  primary: '#7B61FF',
-  primaryDeep: '#5B45D6',
-  primarySoft: '#F0ECFF',
-  secondary: '#3D348B',
-  accent: '#FFB800',
-  background: '#F7F8FC',
+  /** Navy from official GENDA mark */
+  primary: '#0A2A6B',
+  primaryDeep: '#061A45',
+  primarySoft: '#E8EEF8',
+  secondary: '#0E3A8C',
+  /** Yellow pin / CTAs */
+  accent: '#FAD201',
+  cta: '#FAD201',
+  onCta: '#061A45',
+  background: '#F5F7FB',
   surface: '#FFFFFF',
-  onSurface: '#1A1D26',
-  muted: '#8A8F9C',
-  border: '#E8EAF0',
+  onSurface: '#0A1A33',
+  muted: '#4A5B7F',
+  border: '#DCE3F0',
   danger: '#E5484D',
   whatsapp: '#25D366',
-  footer: '#1A1D26',
-  overlay: 'rgba(26, 29, 38, 0.45)',
-  success: '#22C55E',
-  mapPin: '#7B61FF',
+  footer: '#061A45',
+  overlay: 'rgba(6, 26, 69, 0.5)',
+  success: '#16A34A',
+  mapPin: '#0E3A8C',
 };
 
 export const COMPANY = {
@@ -40,9 +44,16 @@ export const SOCIAL_LINKS = {
  */
 export const HERO_SLIDES = [
   {
+    id: 'kcc',
+    titleKey: 'hero2Title',
+    subtitleKey: 'hero2Sub',
+    image: require('../../assets/hero/kigali-convention.png'),
+    focus: '42% center',
+  },
+  {
     id: 'ride',
-    titleKey: 'hero3Title',
-    subtitleKey: 'hero3Sub',
+    titleKey: 'onboardBookTitle',
+    subtitleKey: 'onboardBookSub',
     image: require('../../assets/hero/moto-passenger.png'),
     focus: '32% center',
   },
@@ -54,17 +65,38 @@ export const HERO_SLIDES = [
     focus: 'center 40%',
   },
   {
-    id: 'kcc',
-    titleKey: 'hero2Title',
-    subtitleKey: 'hero2Sub',
-    image: require('../../assets/hero/kigali-convention.png'),
-    focus: '42% center',
-  },
-  {
     id: 'fleet',
     titleKey: 'hero1Title',
     subtitleKey: 'hero1Sub',
     image: require('../../assets/hero/moto-fleet.png'),
     focus: 'center 35%',
+  },
+];
+
+/** First-run intro slides (Get Started). */
+export const ONBOARD_SLIDES = [
+  {
+    id: 'splash',
+    kind: 'hero',
+    image: require('../../assets/hero/kigali-convention.png'),
+    titleKey: null,
+    subtitleKey: null,
+    ctaKey: 'getStarted',
+  },
+  {
+    id: 'book',
+    kind: 'copy',
+    image: require('../../assets/hero/moto-passenger.png'),
+    titleKey: 'onboardBookTitle',
+    subtitleKey: 'onboardBookSub',
+    ctaKey: 'next',
+  },
+  {
+    id: 'track',
+    kind: 'copy',
+    image: require('../../assets/hero/moto-fleet.png'),
+    titleKey: 'onboardTrackTitle',
+    subtitleKey: 'onboardTrackSub',
+    ctaKey: 'createAccount',
   },
 ];

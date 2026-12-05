@@ -6,7 +6,7 @@ import { Colors } from '../constants/brand';
 import { notificationApi } from '../services/api';
 import BurgerMenu from './BurgerMenu';
 import AuthModal from './AuthModal';
-import CompanyLogo from './CompanyLogo';
+import GendaLogo from './GendaLogo';
 import LanguageSwitcher from './LanguageSwitcher';
 import PhotoViewer from './PhotoViewer';
 import { useAuth } from '../context/AuthContext';
@@ -75,17 +75,23 @@ export default function AppHeader({
         )}
 
         <View style={styles.brandWrap}>
-          <CompanyLogo size={isDesktop ? 32 : 28} />
-          <Text
-            style={[
-              styles.brand,
-              isDesktop && styles.brandDesktop,
-              transparent && styles.brandLight,
-            ]}
-            numberOfLines={1}
-          >
-            {title || t('appName')}
-          </Text>
+          {title ? (
+            <>
+              <GendaLogo size={isDesktop ? 30 : 26} />
+              <Text
+                style={[
+                  styles.brand,
+                  isDesktop && styles.brandDesktop,
+                  transparent && styles.brandLight,
+                ]}
+                numberOfLines={1}
+              >
+                {title}
+              </Text>
+            </>
+          ) : (
+            <GendaLogo variant="lockup" size={isDesktop ? 30 : 26} light={transparent} />
+          )}
         </View>
 
         <View style={styles.right}>

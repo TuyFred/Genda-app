@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Colors } from '../constants/brand';
-import CompanyLogo from './CompanyLogo';
+import GendaLogo from './GendaLogo';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
@@ -24,6 +24,12 @@ import { authApi } from '../services/api';
 import { localizedError } from '../utils/errors';
 import { normalizeLoginId, normalizeE164, isValidPhone, looksLikeEmail } from '../utils/phone';
 import PhoneInputField from './PhoneInputField';
+import { scrollInputIntoView } from '../utils/formScroll';
+
+function strongEnough(password) {
+  const p = String(password || '');
+  return p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
+}
 
 export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
   const { width, height } = useWindowDimensions();
@@ -32,7 +38,20 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
   const { showToast } = useToast();
   const [mode, setMode] = useState(initialMode);
   const [loading, setLoading] = useState(false);
+  const submitLock = useRef(false);
+  const scrollRef = useRef(null);
+  const fieldRefs = {
+    full_name: useRef(null),
+    phone: useRef(null),
+    email: useRef(null),
+    password: useRef(null),
+    national_id: useRef(null),
+    code: useRef(null),
+    new_password: useRef(null),
+  };
   const [formMessage, setFormMessage] = useState(null);
+  const [errors, setErrors] = useState({});
+  const [agreed, setAgreed] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [form, setForm] = useState({
@@ -44,15 +63,11 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
     new_password: '',
     role: 'passenger',
     national_id: '',
-    license_number: '',
-    plate_number: '',
-    moto_info: '',
-    moto_type: 'fuel',
   });
 
   const isPhone = width < 480;
-  const cardWidth = Math.min(width - (isPhone ? 28 : 48), 420);
-  const cardMaxH = Math.min(height * 0.9, isPhone ? height - 48 : 640);
+  const cardWidth = Math.min(width - (isPhone ? 24 : 48), 440);
+  const cardMaxH = Math.min(height * 0.92, isPhone ? height - 36 : 680);
 
   React.useEffect(() => {
     if (visible) {
@@ -60,59 +75,67 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
       setShowPassword(false);
       setShowNewPassword(false);
       setFormMessage(null);
+      setErrors({});
+      setAgreed(false);
     }
   }, [visible, initialMode]);
 
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k, v) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    if (errors[k]) setErrors((e) => ({ ...e, [k]: null }));
+  };
+
+  const focusScroll = (key) => () => scrollInputIntoView(scrollRef, fieldRefs[key], 24);
 
   const flash = (type, text) => {
     setFormMessage({ type, text });
     showToast(text, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info');
   };
 
+  const validateRegister = () => {
+    const next = {};
+    if (!String(form.full_name || '').trim() || String(form.full_name).trim().length < 2) {
+      next.full_name = t('errFullNameRequired');
+    }
+    const phone = normalizeE164(form.phone);
+    if (!phone || !isValidPhone(phone)) next.phone = t('phoneFormatHint');
+    if (!looksLikeEmail(form.email)) next.email = t('provideRealEmail');
+    if (!strongEnough(form.password)) next.password = t('errPasswordWeak');
+    if (form.role === 'rider' && String(form.national_id || '').trim().length < 5) {
+      next.national_id = t('nationalIdRequired');
+    }
+    if (!agreed) next.terms = t('errAgreeTerms');
+    setErrors(next);
+    const first = Object.keys(next)[0];
+    if (first && fieldRefs[first]?.current) {
+      scrollInputIntoView(scrollRef, fieldRefs[first], 24);
+    }
+    return { ok: !Object.keys(next).length, phone };
+  };
+
   const onSubmit = async () => {
+    if (submitLock.current) return;
+    submitLock.current = true;
     setLoading(true);
     setFormMessage(null);
     try {
       if (mode === 'login') {
         const username = normalizeLoginId(form.phone);
-        if (!username) {
-          flash('error', t('loginIdInvalid'));
-          return;
-        }
-        if (!form.password) {
-          flash('error', t('passwordRequired'));
-          return;
-        }
-        const asEmail = looksLikeEmail(username);
-        const asPhone = isValidPhone(normalizeE164(username)) || isValidPhone(username);
-        if (!asEmail && !asPhone && !/^\+?\d{8,15}$/.test(String(username).replace(/[\s-]/g, ''))) {
-          flash('error', t('loginIdInvalid'));
+        const next = {};
+        if (!username) next.phone = t('loginIdInvalid');
+        if (!form.password) next.password = t('passwordRequired');
+        if (Object.keys(next).length) {
+          setErrors(next);
+          flash('error', t('fixCheckFields'));
           return;
         }
         await login(username, form.password);
         flash('success', t('welcomeBack'));
         onClose();
       } else if (mode === 'register') {
-        const phone = normalizeE164(form.phone);
-        if (!form.full_name || !phone || !form.email?.trim() || form.password.length < 8) {
-          flash('error', t('namePhoneEmailPassword'));
-          return;
-        }
-        if (!/[A-Za-z]/.test(form.password) || !/\d/.test(form.password)) {
-          flash('error', t('passwordPolicy'));
-          return;
-        }
-        if (!isValidPhone(phone) || looksLikeEmail(form.phone)) {
-          flash('error', t('phoneFormatHint'));
-          return;
-        }
-        if (!looksLikeEmail(form.email)) {
-          flash('error', t('provideRealEmail'));
-          return;
-        }
-        if (form.role === 'rider' && String(form.national_id || '').trim().length < 5) {
-          flash('error', t('nationalIdRequired'));
+        const { ok, phone } = validateRegister();
+        if (!ok) {
+          flash('error', t('fixCheckFields'));
           return;
         }
         const result = await register({
@@ -131,6 +154,7 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
       } else if (mode === 'forgot') {
         const username = normalizeLoginId(form.phone);
         if (!username) {
+          setErrors({ phone: t('emailOrPhonePasswordRequired') });
           flash('error', t('emailOrPhonePasswordRequired'));
           return;
         }
@@ -154,8 +178,9 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
     } catch (err) {
       const msg = err?.response?.data?.message || err.message;
       const text = localizedError(t, msg) || msg || t('registerFailedShort');
-      flash('error', mode === 'register' ? text : text);
+      flash('error', text);
     } finally {
+      submitLock.current = false;
       setLoading(false);
     }
   };
@@ -164,7 +189,7 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
     mode === 'login'
       ? t('welcomeBack')
       : mode === 'register'
-        ? t('createAccountTitle')
+        ? t('createAccount')
         : mode === 'forgot'
           ? t('forgotTitle')
           : t('setNewPassword');
@@ -173,7 +198,7 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
     mode === 'login'
       ? t('loginSub')
       : mode === 'register'
-        ? t('registerSub')
+        ? t('joinGendaSub')
         : t('forgotSub');
 
   return (
@@ -181,9 +206,10 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
       <View style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.centerWrap}
           pointerEvents="box-none"
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 0}
         >
           <Pressable
             style={[
@@ -191,7 +217,7 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
               {
                 width: cardWidth,
                 maxHeight: cardMaxH,
-                paddingHorizontal: isPhone ? 18 : 24,
+                paddingHorizontal: isPhone ? 16 : 22,
               },
             ]}
             onPress={(e) => e.stopPropagation()}
@@ -201,7 +227,7 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
             </TouchableOpacity>
 
             <View style={styles.brandBlock}>
-              <CompanyLogo size={isPhone ? 72 : 84} framed />
+              <GendaLogo size={isPhone ? 64 : 76} framed />
               <Text style={styles.brandName}>{t('appName')}</Text>
               <Text style={styles.brandTag}>{t('tagline')}</Text>
             </View>
@@ -227,86 +253,15 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
             ) : null}
 
             <ScrollView
+              ref={scrollRef}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
               showsVerticalScrollIndicator={false}
               nestedScrollEnabled
               bounces={false}
               style={styles.formScroll}
               contentContainerStyle={styles.formContent}
             >
-              {mode === 'register' && (
-                <Field
-                  label={`${t('fullName')} *`}
-                  value={form.full_name}
-                  onChangeText={(v) => set('full_name', v)}
-                  placeholder={t('yourName')}
-                />
-              )}
-
-              {mode === 'register' ? (
-                <PhoneInputField
-                  label={`${t('phone')} *`}
-                  value={form.phone}
-                  onChangeE164={(v) => set('phone', v)}
-                  t={t}
-                  hint={t('phoneRequiredForAccount')}
-                />
-              ) : (
-                <>
-                  <Field
-                    label={t('emailOrPhone')}
-                    value={form.phone}
-                    onChangeText={(v) => set('phone', v)}
-                    placeholder={t('emailOrPhonePlaceholder')}
-                    autoCapitalize="none"
-                    keyboardType="email-address"
-                    autoCorrect={false}
-                  />
-                  <Text style={styles.phoneHint}>{t('loginWithEmailOrPhoneHint')}</Text>
-                </>
-              )}
-
-              {mode === 'register' && (
-                <Field
-                  label={`${t('email')} *`}
-                  value={form.email}
-                  onChangeText={(v) => set('email', v)}
-                  placeholder="name@email.com"
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  autoCorrect={false}
-                />
-              )}
-
-              {(mode === 'login' || mode === 'register') && (
-                <PasswordField
-                  label={t('password')}
-                  value={form.password}
-                  onChangeText={(v) => set('password', v)}
-                  visible={showPassword}
-                  onToggle={() => setShowPassword((s) => !s)}
-                />
-              )}
-
-              {mode === 'reset' && (
-                <>
-                  <Field
-                    label={t('resetCode')}
-                    value={form.code}
-                    onChangeText={(v) => set('code', v)}
-                    placeholder="123456"
-                    keyboardType="number-pad"
-                  />
-                  <PasswordField
-                    label={t('newPassword')}
-                    value={form.new_password}
-                    onChangeText={(v) => set('new_password', v)}
-                    visible={showNewPassword}
-                    onToggle={() => setShowNewPassword((s) => !s)}
-                  />
-                </>
-              )}
-
               {mode === 'register' && (
                 <View style={styles.roleRow}>
                   {['passenger', 'rider'].map((r) => (
@@ -324,27 +279,150 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
               )}
 
               {mode === 'register' && form.role === 'rider' && (
-                <>
+                <View ref={fieldRefs.national_id} collapsable={false}>
                   <Field
                     label={`${t('nationalId')} *`}
                     value={form.national_id}
                     onChangeText={(v) => set('national_id', v)}
+                    onFocus={focusScroll('national_id')}
                     placeholder={t('nationalIdPlaceholder')}
                     keyboardType="number-pad"
+                    error={errors.national_id}
                   />
-                  <Text style={styles.verifyHint}>{t('riderRegisterPortalHint')}</Text>
+                </View>
+              )}
+
+              {mode === 'register' ? (
+                <View ref={fieldRefs.phone} collapsable={false}>
+                  <PhoneInputField
+                    label={`${t('phone')} *`}
+                    value={form.phone}
+                    onChangeE164={(v) => set('phone', v)}
+                    onFocus={focusScroll('phone')}
+                    error={errors.phone}
+                    t={t}
+                  />
+                </View>
+              ) : (
+                <View ref={fieldRefs.phone} collapsable={false}>
+                  <Field
+                    label={t('emailOrPhone')}
+                    value={form.phone}
+                    onChangeText={(v) => set('phone', v)}
+                    onFocus={focusScroll('phone')}
+                    placeholder={t('emailOrPhonePlaceholder')}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                    autoCorrect={false}
+                    error={errors.phone}
+                  />
+                </View>
+              )}
+
+              {mode === 'register' && (
+                <>
+                  <View ref={fieldRefs.full_name} collapsable={false}>
+                    <Field
+                      label={`${t('fullName')} *`}
+                      value={form.full_name}
+                      onChangeText={(v) => set('full_name', v)}
+                      onFocus={focusScroll('full_name')}
+                      placeholder={t('yourName')}
+                      autoCapitalize="words"
+                      error={errors.full_name}
+                    />
+                  </View>
+                  <View ref={fieldRefs.email} collapsable={false}>
+                    <Field
+                      label={`${t('email')} *`}
+                      value={form.email}
+                      onChangeText={(v) => set('email', v)}
+                      onFocus={focusScroll('email')}
+                      placeholder="name@email.com"
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                      autoCorrect={false}
+                      error={errors.email}
+                    />
+                  </View>
                 </>
               )}
 
-              <TouchableOpacity style={styles.btn} onPress={onSubmit} disabled={loading} activeOpacity={0.9}>
+              {(mode === 'login' || mode === 'register') && (
+                <View ref={fieldRefs.password} collapsable={false}>
+                  <PasswordField
+                    label={`${t('password')}${mode === 'register' ? ' *' : ''}`}
+                    value={form.password}
+                    onChangeText={(v) => set('password', v)}
+                    onFocus={focusScroll('password')}
+                    visible={showPassword}
+                    onToggle={() => setShowPassword((s) => !s)}
+                    error={errors.password}
+                  />
+                </View>
+              )}
+
+              {mode === 'reset' && (
+                <>
+                  <View ref={fieldRefs.code} collapsable={false}>
+                    <Field
+                      label={t('resetCode')}
+                      value={form.code}
+                      onChangeText={(v) => set('code', v)}
+                      onFocus={focusScroll('code')}
+                      placeholder="123456"
+                      keyboardType="number-pad"
+                    />
+                  </View>
+                  <View ref={fieldRefs.new_password} collapsable={false}>
+                    <PasswordField
+                      label={t('newPassword')}
+                      value={form.new_password}
+                      onChangeText={(v) => set('new_password', v)}
+                      onFocus={focusScroll('new_password')}
+                      visible={showNewPassword}
+                      onToggle={() => setShowNewPassword((s) => !s)}
+                    />
+                  </View>
+                </>
+              )}
+
+              {mode === 'register' && (
+                <>
+                  <TouchableOpacity
+                    style={styles.termsRow}
+                    onPress={() => {
+                      setAgreed((v) => !v);
+                      if (errors.terms) setErrors((e) => ({ ...e, terms: null }));
+                    }}
+                  >
+                    <View style={[styles.check, agreed && styles.checkOn]}>
+                      {agreed ? (
+                        <FontAwesome5 name="check" size={10} color={Colors.onCta} solid />
+                      ) : null}
+                    </View>
+                    <Text style={styles.termsText}>
+                      {t('agreeTermsPrefix')} {t('termsAndPrivacy')}
+                    </Text>
+                  </TouchableOpacity>
+                  {errors.terms ? <Text style={styles.errorText}>{errors.terms}</Text> : null}
+                </>
+              )}
+
+              <TouchableOpacity
+                style={[styles.btn, loading && { opacity: 0.7 }]}
+                onPress={onSubmit}
+                disabled={loading}
+                activeOpacity={0.9}
+              >
                 {loading ? (
-                  <ActivityIndicator color="#fff" />
+                  <ActivityIndicator color={Colors.onCta} />
                 ) : (
                   <Text style={styles.btnText}>
                     {mode === 'login'
                       ? t('signIn')
                       : mode === 'register'
-                        ? t('signUp')
+                        ? t('register')
                         : mode === 'forgot'
                           ? t('sendResetCode')
                           : t('updatePassword')}
@@ -381,29 +459,31 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
   );
 }
 
-function Field({ label, ...props }) {
+function Field({ label, error, ...props }) {
   return (
     <View style={{ marginBottom: 12 }}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
-        style={styles.input}
+        style={[styles.input, error && styles.inputError]}
         placeholderTextColor={Colors.muted}
         autoCapitalize="none"
         {...props}
       />
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
   );
 }
 
-function PasswordField({ label, value, onChangeText, visible, onToggle }) {
+function PasswordField({ label, value, onChangeText, onFocus, visible, onToggle, error }) {
   return (
     <View style={{ marginBottom: 12 }}>
       <Text style={styles.label}>{label}</Text>
-      <View style={styles.passWrap}>
+      <View style={[styles.passWrap, error && styles.inputError]}>
         <TextInput
           style={styles.passInput}
           value={value}
           onChangeText={onChangeText}
+          onFocus={onFocus}
           placeholder="••••••••"
           placeholderTextColor={Colors.muted}
           secureTextEntry={!visible}
@@ -413,6 +493,7 @@ function PasswordField({ label, value, onChangeText, visible, onToggle }) {
           <FontAwesome5 name={visible ? 'eye-slash' : 'eye'} size={15} color={Colors.muted} />
         </TouchableOpacity>
       </View>
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
   );
 }
@@ -420,11 +501,11 @@ function PasswordField({ label, value, onChangeText, visible, onToggle }) {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(12,14,22,0.62)',
+    backgroundColor: Colors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 16,
   },
   centerWrap: {
     width: '100%',
@@ -434,17 +515,17 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: Colors.surface,
     borderRadius: 22,
-    paddingTop: 20,
-    paddingBottom: 18,
+    paddingTop: 18,
+    paddingBottom: 16,
     overflow: 'hidden',
     ...Platform.select({
       web: {
-        boxShadow: '0 24px 64px rgba(12,14,22,0.28)',
+        boxShadow: '0 24px 64px rgba(11,31,58,0.28)',
         borderWidth: 1,
         borderColor: 'rgba(255,255,255,0.65)',
       },
       default: {
-        shadowColor: '#0C0E16',
+        shadowColor: '#0B1F3A',
         shadowOpacity: 0.22,
         shadowRadius: 24,
         shadowOffset: { width: 0, height: 12 },
@@ -466,16 +547,15 @@ const styles = StyleSheet.create({
   },
   brandBlock: {
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 8,
     marginTop: 4,
   },
   brandName: {
-    marginTop: 12,
+    marginTop: 10,
     fontSize: 22,
     fontWeight: '800',
     color: Colors.primary,
     letterSpacing: -0.4,
-    ...(Platform.OS === 'web' ? { fontFamily: 'Syne, "DM Sans", system-ui, sans-serif' } : null),
   },
   brandTag: {
     marginTop: 4,
@@ -496,7 +576,7 @@ const styles = StyleSheet.create({
   sub: {
     color: Colors.muted,
     marginTop: 6,
-    marginBottom: 14,
+    marginBottom: 12,
     lineHeight: 18,
     fontSize: 13,
     textAlign: 'center',
@@ -526,12 +606,12 @@ const styles = StyleSheet.create({
   formMsgTextOk: { color: '#15803D' },
   formMsgTextError: { color: Colors.danger },
   formScroll: { flexGrow: 0 },
-  formContent: { paddingBottom: 4 },
+  formContent: { paddingBottom: 8 },
   label: { fontSize: 12, fontWeight: '700', color: Colors.muted, marginBottom: 6 },
   input: {
-    backgroundColor: Colors.background,
+    backgroundColor: '#F8FAFC',
     borderRadius: 14,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: Colors.border,
     paddingHorizontal: 14,
     paddingVertical: 13,
@@ -539,12 +619,22 @@ const styles = StyleSheet.create({
     color: Colors.onSurface,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
+  inputError: {
+    borderColor: Colors.danger,
+    backgroundColor: 'rgba(229,72,77,0.05)',
+  },
+  errorText: {
+    marginTop: 6,
+    color: Colors.danger,
+    fontSize: 12,
+    fontWeight: '600',
+  },
   passWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.background,
+    backgroundColor: '#F8FAFC',
     borderRadius: 14,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: Colors.border,
     paddingRight: 10,
   },
@@ -557,45 +647,49 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
   eyeBtn: { padding: 8 },
-  phoneHint: {
-    color: Colors.muted,
-    fontSize: 11,
-    marginTop: -6,
-    marginBottom: 10,
-  },
-  verifyHint: {
-    backgroundColor: Colors.primarySoft || '#F0ECFF',
-    color: Colors.primary,
-    padding: 10,
+  roleRow: {
+    flexDirection: 'row',
+    backgroundColor: '#ECEFF5',
     borderRadius: 12,
-    marginBottom: 12,
-    fontSize: 12,
-    fontWeight: '600',
-    lineHeight: 17,
+    padding: 4,
+    marginBottom: 14,
   },
-  roleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 12 },
   roleChip: {
     flex: 1,
-    minWidth: 120,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    borderRadius: 10,
     paddingVertical: 11,
     alignItems: 'center',
-    backgroundColor: Colors.background,
   },
-  roleChipOn: { backgroundColor: Colors.primarySoft, borderColor: Colors.primary },
+  roleChipOn: { backgroundColor: Colors.cta },
   roleText: { fontWeight: '700', color: Colors.muted, fontSize: 13 },
-  roleTextOn: { color: Colors.primary },
+  roleTextOn: { color: Colors.onCta },
+  termsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginBottom: 4,
+  },
+  check: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  checkOn: { backgroundColor: Colors.cta, borderColor: Colors.cta },
+  termsText: { flex: 1, color: Colors.muted, fontSize: 12, lineHeight: 18, fontWeight: '500' },
   btn: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.cta,
     borderRadius: 14,
     height: 50,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 6,
+    marginTop: 10,
   },
-  btnText: { color: '#fff', fontWeight: '800', fontSize: 15 },
+  btnText: { color: Colors.onCta, fontWeight: '800', fontSize: 15 },
   linkWrap: { alignItems: 'center', marginTop: 12 },
   link: { color: Colors.primary, fontWeight: '700', fontSize: 13 },
   switchRow: { alignItems: 'center', marginTop: 14, marginBottom: 2 },

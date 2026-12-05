@@ -6,8 +6,8 @@ import { LIVE_API, LIVE_SOCKET } from './hosts';
 export const Colors = {
   ...BrandColors,
   primaryContainer: BrandColors.primarySoft,
-  secondaryContainer: '#E8E4FF',
-  surfaceContainer: '#F0F1F6',
+  secondaryContainer: '#E8EEF8',
+  surfaceContainer: '#F0F3F8',
   surfaceLowest: '#FFFFFF',
   onSurfaceVariant: BrandColors.muted,
   outline: BrandColors.border,

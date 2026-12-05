@@ -11,8 +11,12 @@ import RootNavigator from './src/navigation/RootNavigator';
 import RiderLocationTracker from './src/components/RiderLocationTracker';
 import RideSocketListener from './src/components/RideSocketListener';
 import WelcomeModal from './src/components/WelcomeModal';
+import ErrorBoundary from './src/components/ErrorBoundary';
 import { Colors } from './src/constants/brand';
 import { injectWebStyles } from './src/web/injectWebStyles';
+import { applyTextScaling } from './src/utils/textScale';
+
+applyTextScaling();
 
 const ICON_FONTS = {
   'FontAwesome5Free-Regular': require('@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/FontAwesome5_Regular.ttf'),
@@ -24,13 +28,14 @@ const ICON_FONTS = {
 function AppReady() {
   const { loading } = useAuth();
   const { ready } = useLanguage();
-  const [fontsLoaded] = useFonts(ICON_FONTS);
+  const [fontsLoaded, fontError] = useFonts(ICON_FONTS);
 
   useEffect(() => {
     injectWebStyles();
   }, []);
 
-  if (loading || !ready || !fontsLoaded) {
+  // Don't block forever if fonts fail — APK must still open.
+  if (loading || !ready || (!fontsLoaded && !fontError)) {
     return (
       <View style={styles.loader}>
         <ActivityIndicator size="large" color={Colors.primary} />
@@ -39,28 +44,32 @@ function AppReady() {
   }
 
   return (
-    <View style={styles.appRoot}>
-      <RiderLocationTracker />
-      <RideSocketListener />
-      <RootNavigator />
-      <WelcomeModal />
-    </View>
+    <ErrorBoundary>
+      <View style={styles.appRoot}>
+        <RiderLocationTracker />
+        <RideSocketListener />
+        <RootNavigator />
+        <WelcomeModal />
+      </View>
+    </ErrorBoundary>
   );
 }
 
 export default function App() {
   return (
     <SafeAreaProvider>
-      <LanguageProvider>
-        <AuthProvider>
-          <RideEventProvider>
-            <ToastProvider>
-              <StatusBar style="light" />
-              <AppReady />
-            </ToastProvider>
-          </RideEventProvider>
-        </AuthProvider>
-      </LanguageProvider>
+      <ErrorBoundary>
+        <LanguageProvider>
+          <AuthProvider>
+            <RideEventProvider>
+              <ToastProvider>
+                <StatusBar style="light" />
+                <AppReady />
+              </ToastProvider>
+            </RideEventProvider>
+          </AuthProvider>
+        </LanguageProvider>
+      </ErrorBoundary>
     </SafeAreaProvider>
   );
 }

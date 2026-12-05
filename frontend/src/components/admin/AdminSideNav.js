@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Platform } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Colors } from '../../constants/brand';
-import CompanyLogo from '../CompanyLogo';
+import GendaLogo from '../GendaLogo';
 
 const NAV = {
   bg: '#111827',
@@ -57,7 +57,7 @@ export default function AdminSideNav({
     <View style={styles.rail}>
       <View style={styles.brand}>
         <View style={styles.logoWrap}>
-          <CompanyLogo size={28} />
+          <GendaLogo size={28} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.brandName}>GENDA</Text>

@@ -1,33 +1,32 @@
 import React from 'react';
 import { Marker } from './MapView';
 
-const KIND_LABEL = {
-  hospital: 'H',
-  pharmacy: 'Rx',
-  school: 'Sc',
-  market: 'M',
-  church: '†',
-  mosque: '☪',
-  fuel: 'F',
-  bank: 'B',
-  police: 'P',
-};
-
-export default function PoiLayer({ places = [], onSelect, showNames = false }) {
-  return places.map((p) =>
-    Number.isFinite(Number(p.latitude)) && Number.isFinite(Number(p.longitude)) ? (
+/**
+ * Nearby place pins. Only pass props that react-native-maps Marker supports
+ * on Android — unknown props have caused native crashes on some devices.
+ */
+export default function PoiLayer({ places = [], onSelect }) {
+  return places.map((p) => {
+    const lat = Number(p.latitude);
+    const lng = Number(p.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const key = String(p.id || `${p.kind}-${p.name}-${lat}-${lng}`);
+    return (
       <Marker
-        key={p.id || `${p.kind}-${p.name}-${p.latitude}`}
-        coordinate={{ latitude: Number(p.latitude), longitude: Number(p.longitude) }}
-        title={p.name}
-        description={p.summary || p.kind}
+        key={key}
+        coordinate={{ latitude: lat, longitude: lng }}
+        title={p.name || undefined}
+        description={p.summary || p.kind || undefined}
         pinColor={p.color || '#EA580C'}
-        kind={p.kind}
-        label={KIND_LABEL[p.kind] || '•'}
-        showName={showNames}
         tracksViewChanges={false}
-        onPress={() => onSelect?.(p)}
+        onPress={() => {
+          try {
+            onSelect?.(p);
+          } catch {
+            /* never let a place tap kill the APK */
+          }
+        }}
       />
-    ) : null
-  );
+    );
+  });
 }

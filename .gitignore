@@ -16,6 +16,11 @@ deploy/.pack-staging/
 deploy/cpanel-upload/
 # Built deploy zips (regenerate with npm run host:all)
 deploy/*.zip
+deploy/*.apk
+deploy/*.aab
+frontend/assets/hero/*.tmp.*
+frontend/dist/
+frontend/eas-last.json
 # Built web assets (regenerate with npm run host:web)
 backend/public/index.html
 backend/public/favicon.ico

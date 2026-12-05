@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Colors } from '../../constants/brand';
 import { useLanguage } from '../../context/LanguageContext';
 import { ADMIN_PAGE_SIZE } from '../../constants/admin';
@@ -46,14 +46,14 @@ export default function AdminPager({
           disabled={safePage <= 1}
           onPress={() => go(1)}
         >
-          <Text style={[styles.navText, safePage <= 1 && styles.navTextOff]}>«</Text>
+          <Text style={styles.navText}>«</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.nav, safePage <= 1 && styles.disabled]}
           disabled={safePage <= 1}
           onPress={() => go(safePage - 1)}
         >
-          <Text style={[styles.navText, safePage <= 1 && styles.navTextOff]}>‹</Text>
+          <Text style={styles.navText}>‹</Text>
         </TouchableOpacity>
         {pageWindow(safePage, safePages).map((n) => (
           <TouchableOpacity
@@ -69,14 +69,14 @@ export default function AdminPager({
           disabled={safePage >= safePages}
           onPress={() => go(safePage + 1)}
         >
-          <Text style={[styles.navText, safePage >= safePages && styles.navTextOff]}>›</Text>
+          <Text style={styles.navText}>›</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.nav, safePage >= safePages && styles.disabled]}
           disabled={safePage >= safePages}
           onPress={() => go(safePages)}
         >
-          <Text style={[styles.navText, safePage >= safePages && styles.navTextOff]}>»</Text>
+          <Text style={styles.navText}>»</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -85,15 +85,14 @@ export default function AdminPager({
 
 const styles = StyleSheet.create({
   box: {
-    marginVertical: 12,
+    marginVertical: 14,
     paddingVertical: 12,
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
     alignItems: 'center',
     backgroundColor: Colors.surface,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: Colors.border,
-    ...(Platform.OS === 'web' ? { boxShadow: '0 1px 2px rgba(17,24,39,0.04)' } : null),
   },
   row: {
     flexDirection: 'row',
@@ -101,35 +100,32 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexWrap: 'wrap',
     gap: 6,
-    marginTop: 10,
+    marginTop: 8,
   },
   nav: {
-    minWidth: 34,
-    height: 34,
+    minWidth: 36,
+    height: 36,
     paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: Colors.background,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    borderRadius: 10,
+    backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  disabled: { opacity: 0.45 },
-  navText: { color: Colors.onSurface, fontWeight: '700', fontSize: 14 },
-  navTextOff: { color: Colors.muted },
+  disabled: { backgroundColor: Colors.border },
+  navText: { color: '#fff', fontWeight: '800', fontSize: 16 },
   num: {
-    minWidth: 34,
-    height: 34,
-    borderRadius: 8,
+    minWidth: 36,
+    height: 36,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.background,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,
   },
   numOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  numText: { color: Colors.onSurface, fontWeight: '700', fontSize: 13 },
+  numText: { color: Colors.onSurface, fontWeight: '800' },
   numTextOn: { color: '#fff' },
-  meta: { color: Colors.muted, fontWeight: '600', fontSize: 12, textAlign: 'center' },
+  meta: { color: Colors.muted, fontWeight: '700', fontSize: 12, textAlign: 'center' },
 });

@@ -10,22 +10,22 @@ export default {
   expo: {
     name: 'GENDA',
     slug: 'genda',
-    version: '1.0.7',
+    version: '1.1.5',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
     scheme: 'genda',
     newArchEnabled: false,
-    primaryColor: '#FFB800',
+    primaryColor: '#FAD201',
     description:
       'GENDA — Safe. Fast. Nearby. Book verified moto rides across Rwanda with live GPS tracking. Pay your rider directly (cash, MoMo, or other).',
     splash: {
       image: './assets/splash-icon.png',
       resizeMode: 'contain',
-      backgroundColor: '#1A1D26',
+      backgroundColor: '#061A45',
     },
     androidStatusBar: {
-      backgroundColor: '#1A1D26',
+      backgroundColor: '#061A45',
       barStyle: 'light-content',
     },
     ios: {
@@ -53,7 +53,7 @@ export default {
     },
     android: {
       package: 'rw.genda.app',
-      versionCode: 14,
+      versionCode: 31,
       softwareKeyboardLayoutMode: 'resize',
       permissions: [
         'ACCESS_COARSE_LOCATION',
@@ -76,7 +76,8 @@ export default {
       ],
       adaptiveIcon: {
         foregroundImage: './assets/android-icon-foreground.png',
-        backgroundColor: '#1A1D26',
+        backgroundColor: '#061A45',
+        backgroundImage: './assets/android-icon-background.png',
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       // APK + Play Store talk to HTTPS api.gnitafrica.com only
@@ -99,8 +100,8 @@ export default {
       name: 'GENDA',
       shortName: 'GENDA',
       lang: 'en',
-      themeColor: '#7B61FF',
-      backgroundColor: '#F7F8FC',
+      themeColor: '#0A2A6B',
+      backgroundColor: '#F5F7FB',
       description:
         'GENDA — Safe. Fast. Nearby. Book verified moto rides across Rwanda with live GPS tracking.',
     },
@@ -194,6 +195,6 @@ export default {
     updates: {
       fallbackToCacheTimeout: 0,
     },
-    runtimeVersion: '1.0.7',
+    runtimeVersion: '1.1.5',
   },
 };

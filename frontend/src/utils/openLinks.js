@@ -5,7 +5,7 @@ import { openWhatsAppSupport } from './whatsapp';
 export { openWhatsAppSupport };
 
 export function openSupportCall() {
-  return Linking.openURL(SUPPORT_TEL);
+  return Linking.openURL(SUPPORT_TEL).catch(() => {});
 }
 
 export async function openInstagram() {

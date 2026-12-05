@@ -18,7 +18,7 @@ import { composeE164, displayInternationalPhone, splitPhone } from '../utils/pho
  * Country + national number. Uses an inline dropdown (not a nested Modal)
  * so it works inside AuthModal on web.
  */
-export default function PhoneInputField({ label, value, onChangeE164, hint, t }) {
+export default function PhoneInputField({ label, value, onChangeE164, hint, t, onFocus, error }) {
   const { width, height } = useWindowDimensions();
   const parsed = splitPhone(value);
   const [country, setCountry] = useState(parsed.country || DEFAULT_COUNTRY);
@@ -78,7 +78,7 @@ export default function PhoneInputField({ label, value, onChangeE164, hint, t })
 
       <View style={[styles.numberRow, compact && styles.numberRowStack]}>
         <TouchableOpacity
-          style={[styles.countryBtn, compact && styles.countryBtnFull]}
+          style={[styles.countryBtn, compact && styles.countryBtnFull, error && styles.fieldError]}
           onPress={() => {
             setOpen((v) => !v);
             setQuery('');
@@ -99,15 +99,19 @@ export default function PhoneInputField({ label, value, onChangeE164, hint, t })
         </TouchableOpacity>
 
         <TextInput
-          style={[styles.number, compact && styles.numberFull]}
+          style={[styles.number, compact && styles.numberFull, error && styles.fieldError]}
           value={national}
           onChangeText={onNational}
           keyboardType="phone-pad"
           placeholder="7xx xxx xxx"
           placeholderTextColor={Colors.muted}
-          onFocus={() => setOpen(false)}
+          onFocus={() => {
+            setOpen(false);
+            onFocus?.();
+          }}
         />
       </View>
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
       {open ? (
         <View style={[styles.dropdown, { maxHeight: listMax }]}>
@@ -170,6 +174,16 @@ const styles = StyleSheet.create({
   countryBtnFull: { maxWidth: '100%', width: '100%' },
   countryName: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.onSurface },
   countryDial: { fontSize: 15, fontWeight: '800', color: Colors.primary },
+  fieldError: {
+    borderColor: Colors.danger,
+    backgroundColor: 'rgba(229,72,77,0.05)',
+  },
+  errorText: {
+    marginTop: 6,
+    color: Colors.danger,
+    fontSize: 12,
+    fontWeight: '600',
+  },
   number: {
     flex: 1,
     borderWidth: 1,

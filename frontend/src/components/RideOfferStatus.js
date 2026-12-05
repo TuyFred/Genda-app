@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Image, StyleSheet, TouchableOpacity, Platform, useWindowDimensions } from 'react-native';
+import { View, Text, Image, StyleSheet, TouchableOpacity, Platform, useWindowDimensions, ActivityIndicator } from 'react-native';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../constants/brand';
@@ -65,6 +65,7 @@ export default function RideOfferStatus({
   offerTotalSeconds = 600,
   onChooseAnother,
   onCancel,
+  cancelBusy = false,
   onTrack,
   onContact,
   t,
@@ -104,8 +105,17 @@ export default function RideOfferStatus({
               {Number(fare).toLocaleString()} RWF · {t('paymentCash') || 'Cash'}
             </Text>
           ) : null}
-          <TouchableOpacity style={styles.cancelOutline} onPress={onCancel} activeOpacity={0.88}>
-            <Text style={styles.cancelOutlineText}>{t('cancelRequest').toUpperCase()}</Text>
+          <TouchableOpacity
+            style={[styles.cancelOutline, cancelBusy && { opacity: 0.7 }]}
+            onPress={onCancel}
+            disabled={cancelBusy}
+            activeOpacity={0.88}
+          >
+            {cancelBusy ? (
+              <ActivityIndicator color={GREEN_DEEP} />
+            ) : (
+              <Text style={styles.cancelOutlineText}>{t('cancelRequest').toUpperCase()}</Text>
+            )}
           </TouchableOpacity>
         </View>
       </View>
@@ -134,8 +144,17 @@ export default function RideOfferStatus({
               {t('chooseAnotherRider').toUpperCase()}
             </Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.cancelOutline, { marginTop: 12 }]} onPress={onCancel} activeOpacity={0.88}>
-            <Text style={styles.cancelOutlineText}>{t('cancelRide').toUpperCase()}</Text>
+          <TouchableOpacity
+            style={[styles.cancelOutline, { marginTop: 12 }, cancelBusy && { opacity: 0.7 }]}
+            onPress={onCancel}
+            disabled={cancelBusy}
+            activeOpacity={0.88}
+          >
+            {cancelBusy ? (
+              <ActivityIndicator color={GREEN_DEEP} />
+            ) : (
+              <Text style={styles.cancelOutlineText}>{t('cancelRide').toUpperCase()}</Text>
+            )}
           </TouchableOpacity>
         </View>
       </View>

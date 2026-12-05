@@ -1,9 +1,10 @@
-import React from 'react';
-import { View, StyleSheet, Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, StyleSheet, Platform, ActivityIndicator } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { FontAwesome5 } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { Colors } from '../constants/brand';
@@ -11,6 +12,7 @@ import { navigationRef } from './navigationRef';
 import { useWebLayout } from '../hooks/useWebLayout';
 import WebSideNav from '../components/web/WebSideNav';
 
+import OnboardingScreen, { ONBOARD_DONE_KEY } from '../screens/OnboardingScreen';
 import LandingHomeScreen from '../screens/LandingHomeScreen';
 import LoginScreen from '../screens/LoginScreen';
 import RegisterScreen from '../screens/RegisterScreen';
@@ -28,9 +30,24 @@ import RiderSubscribeScreen from '../screens/RiderSubscribeScreen';
 import RiderDocumentsScreen from '../screens/RiderDocumentsScreen';
 import VerifyEmailScreen from '../screens/VerifyEmailScreen';
 import PrivacyPolicyScreen from '../screens/PrivacyPolicyScreen';
+import ErrorBoundary from '../components/ErrorBoundary';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
+
+function withBoundary(Screen) {
+  return function BoundScreen(props) {
+    return (
+      <ErrorBoundary>
+        <Screen {...props} />
+      </ErrorBoundary>
+    );
+  };
+}
+
+const SafeHomeMapScreen = withBoundary(HomeMapScreen);
+const SafeBookRideScreen = withBoundary(BookRideScreen);
+const SafeTrackRideScreen = withBoundary(TrackRideScreen);
 
 function TabIcon({ name, focused }) {
   return (
@@ -44,10 +61,11 @@ function TabIcon({ name, focused }) {
         backgroundColor: focused ? Colors.primarySoft : 'transparent',
       }}
     >
-      <MaterialCommunityIcons
+      <FontAwesome5
         name={name}
-        size={focused ? 24 : 22}
+        size={focused ? 20 : 18}
         color={focused ? Colors.primary : Colors.muted}
+        solid
       />
     </View>
   );
@@ -96,12 +114,12 @@ function PassengerTabs() {
             component={LandingHomeScreen}
             options={{
               title: t('home'),
-              tabBarIcon: ({ focused }) => <TabIcon name="home-variant" focused={focused} />,
+              tabBarIcon: ({ focused }) => <TabIcon name="home" focused={focused} />,
             }}
           />
           <Tab.Screen
             name="FindRide"
-            component={HomeMapScreen}
+            component={SafeHomeMapScreen}
             options={{
               title: t('map'),
               tabBarIcon: ({ focused }) => <TabIcon name="map" focused={focused} />,
@@ -109,10 +127,10 @@ function PassengerTabs() {
           />
           <Tab.Screen
             name="BookRideTab"
-            component={BookRideScreen}
+            component={SafeBookRideScreen}
             options={{
               title: t('book'),
-              tabBarIcon: ({ focused }) => <TabIcon name="motorbike" focused={focused} />,
+              tabBarIcon: ({ focused }) => <TabIcon name="motorcycle" focused={focused} />,
             }}
             listeners={({ navigation }) => ({
               tabPress: (e) => {
@@ -126,7 +144,7 @@ function PassengerTabs() {
             component={HistoryScreen}
             options={{
               title: t('rides'),
-              tabBarIcon: ({ focused }) => <TabIcon name="clock-outline" focused={focused} />,
+              tabBarIcon: ({ focused }) => <TabIcon name="clock" focused={focused} />,
             }}
           />
           <Tab.Screen
@@ -134,7 +152,7 @@ function PassengerTabs() {
             component={ProfileScreen}
             options={{
               title: t('profile'),
-              tabBarIcon: ({ focused }) => <TabIcon name="account-circle" focused={focused} />,
+              tabBarIcon: ({ focused }) => <TabIcon name="user" focused={focused} />,
             }}
           />
         </Tab.Navigator>
@@ -166,12 +184,12 @@ function RiderTabs() {
             component={RiderDashboardScreen}
             options={{
               title: t('incomingRequests'),
-              tabBarIcon: ({ focused }) => <TabIcon name="motorbike" focused={focused} />,
+              tabBarIcon: ({ focused }) => <TabIcon name="motorcycle" focused={focused} />,
             }}
           />
           <Tab.Screen
             name="FindRide"
-            component={HomeMapScreen}
+            component={SafeHomeMapScreen}
             options={{
               title: t('map'),
               tabBarIcon: ({ focused }) => <TabIcon name="map" focused={focused} />,
@@ -179,10 +197,10 @@ function RiderTabs() {
           />
           <Tab.Screen
             name="BookRideTab"
-            component={BookRideScreen}
+            component={SafeBookRideScreen}
             options={{
               title: t('book'),
-              tabBarIcon: ({ focused }) => <TabIcon name="map-marker-path" focused={focused} />,
+              tabBarIcon: ({ focused }) => <TabIcon name="map-marker-alt" focused={focused} />,
             }}
             listeners={({ navigation }) => ({
               tabPress: (e) => {
@@ -196,7 +214,7 @@ function RiderTabs() {
             component={HistoryScreen}
             options={{
               title: t('rides'),
-              tabBarIcon: ({ focused }) => <TabIcon name="clock-outline" focused={focused} />,
+              tabBarIcon: ({ focused }) => <TabIcon name="clock" focused={focused} />,
             }}
           />
           <Tab.Screen
@@ -204,7 +222,7 @@ function RiderTabs() {
             component={ProfileScreen}
             options={{
               title: t('profile'),
-              tabBarIcon: ({ focused }) => <TabIcon name="account-circle" focused={focused} />,
+              tabBarIcon: ({ focused }) => <TabIcon name="user" focused={focused} />,
             }}
           />
         </Tab.Navigator>
@@ -220,6 +238,7 @@ function buildLinking() {
     prefixes: [origin, 'https://api.gnitafrica.com', 'https://www.gnitafrica.com', 'genda://'].filter(Boolean),
     config: {
       screens: {
+        Onboarding: 'welcome',
         Landing: '',
         Login: 'login',
         Register: 'register',
@@ -250,9 +269,36 @@ function buildLinking() {
 }
 
 export default function RootNavigator() {
-  const { user, pendingVerify } = useAuth();
+  const { user, pendingVerify, loading: authLoading } = useAuth();
   const { t } = useLanguage();
   const linking = React.useMemo(() => buildLinking(), []);
+  const [onboardReady, setOnboardReady] = useState(false);
+  const [seenOnboard, setSeenOnboard] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const done = await AsyncStorage.getItem(ONBOARD_DONE_KEY);
+        if (live) setSeenOnboard(done === '1');
+      } catch {
+        if (live) setSeenOnboard(true);
+      } finally {
+        if (live) setOnboardReady(true);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (!onboardReady || authLoading) {
+    return (
+      <View style={styles.boot}>
+        <ActivityIndicator size="large" color={Colors.cta} />
+      </View>
+    );
+  }
 
   return (
     <NavigationContainer ref={navigationRef} linking={linking} documentTitle={{
@@ -261,13 +307,24 @@ export default function RootNavigator() {
         options?.title ? `${options.title} · GENDA` : 'GENDA — Safe. Fast. Nearby.',
     }}>
       <Stack.Navigator
-        key={user ? `auth-${user.id}-${user.role}` : pendingVerify ? 'verify' : 'guest'}
+        key={
+          user
+            ? `auth-${user.id}-${user.role}`
+            : pendingVerify
+              ? 'verify'
+              : seenOnboard
+                ? 'guest'
+                : 'onboard'
+        }
         screenOptions={{ headerShown: false }}
       >
         {pendingVerify && !user ? (
           <Stack.Screen name="VerifyEmail" component={VerifyEmailScreen} />
         ) : !user ? (
           <>
+            {!seenOnboard ? (
+              <Stack.Screen name="Onboarding" component={OnboardingScreen} />
+            ) : null}
             <Stack.Screen name="Landing" component={LandingHomeScreen} />
             <Stack.Screen
               name="Login"
@@ -277,7 +334,7 @@ export default function RootNavigator() {
             <Stack.Screen
               name="Register"
               component={RegisterScreen}
-              options={{ headerShown: true, title: t('createAccount') }}
+              options={{ headerShown: false, title: t('createAccount') }}
             />
             <Stack.Screen name="Support" component={SupportScreen} />
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
@@ -291,7 +348,7 @@ export default function RootNavigator() {
             />
             <Stack.Screen
               name="BookRide"
-              component={BookRideScreen}
+              component={SafeBookRideScreen}
               options={{
                 headerShown: false,
                 title: t('bookAMoto'),
@@ -299,7 +356,7 @@ export default function RootNavigator() {
             />
             <Stack.Screen
               name="TrackRide"
-              component={TrackRideScreen}
+              component={SafeTrackRideScreen}
               options={{
                 headerShown: false,
                 title: t('liveTracking'),
@@ -340,6 +397,12 @@ export default function RootNavigator() {
 }
 
 const styles = StyleSheet.create({
+  boot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.background,
+  },
   shell: {
     flex: 1,
     backgroundColor: Colors.background,

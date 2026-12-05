@@ -1,5 +1,5 @@
 const { body } = require('express-validator');
-const { query } = require('../config/db');
+const { query, getConnection } = require('../config/db');
 const { ok, fail } = require('../utils/response');
 const { calculateRidePrice } = require('../services/pricingService');
 const { findNearbyRiders, toPublicNearbyRider } = require('../services/riderMatchingService');
@@ -79,6 +79,43 @@ async function rideActor(req, ride) {
     (!ride.rider_id || Number(ride.rider_id) === Number(riderRow.id))
   );
   return { isStaff, isPassenger, isAssignedRider, isInboxRider, riderRow };
+}
+
+function coordsInRwanda(lat, lng) {
+  const la = Number(lat);
+  const ln = Number(lng);
+  return Number.isFinite(la) && Number.isFinite(ln) && la >= -2.95 && la <= -1.0 && ln >= 28.8 && ln <= 30.95;
+}
+
+/** Connection-scoped named locks so two taps cannot insert two open trips. */
+async function holdNamedLocks(names) {
+  const conn = await getConnection();
+  const held = [];
+  const release = async () => {
+    for (const name of held.reverse()) {
+      try {
+        await conn.execute('SELECT RELEASE_LOCK(?)', [name]);
+      } catch {
+        /* lock drops when the connection closes */
+      }
+    }
+    conn.release();
+  };
+  try {
+    for (const name of names) {
+      const [rows] = await conn.execute('SELECT GET_LOCK(?, 8) AS locked', [name]);
+      if (Number(rows?.[0]?.locked) !== 1) {
+        const err = new Error('LOCK_BUSY');
+        err.code = 'LOCK_BUSY';
+        throw err;
+      }
+      held.push(name);
+    }
+    return { release };
+  } catch (err) {
+    await release();
+    throw err;
+  }
 }
 
 const estimateRules = [
@@ -241,9 +278,15 @@ async function estimate(req, res) {
       const [me] = await query('SELECT id FROM riders WHERE user_id = ?', [req.user.id]);
       if (me?.id && !excluded.includes(Number(me.id))) excluded.push(Number(me.id));
     }
-    let nearby = await findNearbyRiders(pickup_lat, pickup_lng, 8, moto_type || null, excluded);
+    let nearby = await findNearbyRiders(pickup_lat, pickup_lng, 25, moto_type || null, excluded);
     if (!nearby.length) {
-      nearby = await findNearbyRiders(pickup_lat, pickup_lng, 25, moto_type || null, excluded);
+      nearby = await findNearbyRiders(pickup_lat, pickup_lng, 80, moto_type || null, excluded);
+    }
+    if (!nearby.length) {
+      nearby = await findNearbyRiders(pickup_lat, pickup_lng, 250, moto_type || null, excluded);
+    }
+    if (!nearby.length) {
+      nearby = await findNearbyRiders(pickup_lat, pickup_lng, 20000, moto_type || null, excluded);
     }
 
     return ok(res, {
@@ -260,6 +303,7 @@ async function estimate(req, res) {
 }
 
 async function book(req, res) {
+  let locks = null;
   try {
     const {
       pickup_lat,
@@ -280,6 +324,22 @@ async function book(req, res) {
     }
 
     const preferredRiderId = Number(rider_id);
+
+    if (!coordsInRwanda(pickup_lat, pickup_lng)) {
+      return fail(
+        res,
+        'Pickup must be your live location inside Rwanda. Turn on GPS and try again.',
+        400
+      );
+    }
+    if (!coordsInRwanda(dropoff_lat, dropoff_lng)) {
+      return fail(res, 'Destination must be inside Rwanda.', 400);
+    }
+
+    locks = await holdNamedLocks([
+      `genda_book_${req.user.id}`,
+      `genda_offer_${preferredRiderId}`,
+    ]);
 
     // Free expired / stuck offers so a rider is not stuck "busy" forever
     try {
@@ -497,6 +557,7 @@ async function book(req, res) {
         ride,
         price,
         amount_to_pay_rider: price.estimatedPrice,
+        payment_status: 'pending',
         payment_note: PAY_NOTE,
         passenger_message: bookedMsg,
         offer_expires_at: offerAt.toISOString(),
@@ -508,8 +569,13 @@ async function book(req, res) {
       201
     );
   } catch (err) {
+    if (err?.code === 'LOCK_BUSY') {
+      return fail(res, 'A booking is already being sent. Please wait a moment.', 429);
+    }
     console.error('book error', err);
     return fail(res, 'Failed to book ride', 500);
+  } finally {
+    if (locks) await locks.release();
   }
 }
 
@@ -544,12 +610,15 @@ async function offerToRider(req, res) {
 
     const offerAt = offerExpiresAtSql();
     const searchAt = await ensureSearchWindow(req.app, ride.id);
-    await query(
+    const assigned = await query(
       `UPDATE rides
        SET rider_id = ?, vehicle_id = ?, offer_expires_at = ?, offer_status = 'pending'
        WHERE id = ? AND status = 'requested' AND rider_id IS NULL`,
       [riderId, availability.rider.vehicle_id, offerAt, ride.id]
     );
+    if (!assigned.affectedRows) {
+      return fail(res, 'This trip was already updated. Refresh and try again.', 409);
+    }
 
     const [passenger] = await query('SELECT full_name, phone FROM users WHERE id = ?', [
       ride.passenger_id,
@@ -676,13 +745,13 @@ function periodClause(period, alias = 'created_at') {
 
 async function myRides(req, res) {
   try {
-    const { q, period, status, inbox, from, to } = req.query;
+    const { q, period, status, inbox, from, to, active } = req.query;
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 5));
     const offset = (page - 1) * limit;
     const dates = sqlDateFilter({ from, to, period }, 'ri.created_at');
 
-    const finish = async (whereSql, params, { inboxOrder = false } = {}) => {
+    const finish = async (whereSql, params, { inboxOrder = false, liveOrder = false } = {}) => {
       const [{ total }] = await query(
         `SELECT COUNT(*) AS total
          FROM rides ri
@@ -693,9 +762,11 @@ async function myRides(req, res) {
          WHERE ${whereSql}`,
         params
       );
-      const orderBy = inboxOrder
-        ? `FIELD(ri.status,'requested','accepted','rider_arrived','in_progress'), ri.created_at DESC`
-        : `ri.created_at DESC`;
+      const orderBy = liveOrder
+        ? `FIELD(ri.status,'in_progress','rider_arrived','accepted','requested'), ri.created_at DESC`
+        : inboxOrder
+          ? `FIELD(ri.status,'requested','accepted','rider_arrived','in_progress'), ri.created_at DESC`
+          : `ri.created_at DESC`;
       const rides = await query(
         `${RIDE_LIST_SELECT} WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ${Number(limit)} OFFSET ${Number(offset)}`,
         params
@@ -734,6 +805,8 @@ async function myRides(req, res) {
       if (status) {
         whereSql += ' AND ri.status = ?';
         params.push(status);
+      } else if (String(active) === '1' || String(active) === 'true') {
+        whereSql += ` AND ri.status IN ('requested','accepted','rider_arrived','in_progress')`;
       }
       whereSql += dates.sql;
       params.push(...dates.params);
@@ -743,7 +816,10 @@ async function myRides(req, res) {
         const like = `%${q}%`;
         params.push(like, like, like, like);
       }
-      return finish(whereSql, params, { inboxOrder: wantInbox });
+      return finish(whereSql, params, {
+        inboxOrder: wantInbox,
+        liveOrder: !wantInbox && (String(active) === '1' || String(active) === 'true'),
+      });
     }
 
     let whereSql = 'ri.passenger_id = ?';
@@ -751,6 +827,8 @@ async function myRides(req, res) {
     if (status) {
       whereSql += ' AND ri.status = ?';
       params.push(status);
+    } else if (String(active) === '1' || String(active) === 'true') {
+      whereSql += ` AND ri.status IN ('requested','accepted','rider_arrived','in_progress')`;
     }
     whereSql += dates.sql;
     params.push(...dates.params);
@@ -760,7 +838,9 @@ async function myRides(req, res) {
       const like = `%${q}%`;
       params.push(like, like, like, like);
     }
-    return finish(whereSql, params);
+    return finish(whereSql, params, {
+      liveOrder: String(active) === '1' || String(active) === 'true',
+    });
   } catch (err) {
     console.error('myRides', err);
     return fail(res, 'Failed to load rides', 500);
@@ -1116,15 +1196,42 @@ async function updateStatus(req, res) {
         'actual_duration_seconds = TIMESTAMPDIFF(SECOND, COALESCE(started_at, created_at), NOW())'
       );
     }
+    let cancelledBy = null;
     if (status === 'cancelled') {
+      cancelledBy = actor.isStaff
+        ? 'admin'
+        : actor.isAssignedRider && !actor.isPassenger
+          ? 'rider'
+          : 'passenger';
       updates.push('cancelled_by = ?');
-      const who =
-        actor.isStaff ? 'admin' : req.user.role === 'rider' ? 'rider' : 'passenger';
-      params.push(who);
+      updates.push("offer_status = 'cancelled'");
+      updates.push('offer_expires_at = NULL');
+      params.push(cancelledBy);
     }
 
-    params.push(req.params.id);
-    await query(`UPDATE rides SET ${updates.join(', ')} WHERE id = ?`, params);
+    params.push(req.params.id, ride.status);
+    const statusWrite = await query(
+      `UPDATE rides SET ${updates.join(', ')} WHERE id = ? AND status = ?`,
+      params
+    );
+    if (!statusWrite.affectedRows) {
+      const [fresh] = await query('SELECT * FROM rides WHERE id = ?', [req.params.id]);
+      if (fresh && fresh.status === status) {
+        return ok(
+          res,
+          {
+            ride: {
+              ...fresh,
+              amount_to_pay_rider: fresh.final_price || fresh.estimated_price,
+              payment_status: fresh.payment_status,
+              payment_note: PAY_NOTE,
+            },
+          },
+          'Ride status updated'
+        );
+      }
+      return fail(res, 'This trip was already updated. Refresh and try again.', 409);
+    }
 
     const [passengerUser] = await query(
       'SELECT full_name, email FROM users WHERE id = ?',
@@ -1229,17 +1336,25 @@ async function updateStatus(req, res) {
       );
     }
     if (status === 'cancelled') {
-      const other = req.user.role === 'rider' ? ride.passenger_id : riderProfile?.user_id;
-      if (other) {
-        const cancelName =
-          req.user.role === 'rider' ? passengerUser?.full_name : riderProfile?.full_name;
-        const cancelMail = tripCancelledEmail({ name: cancelName });
+      const whoLabel =
+        cancelledBy === 'rider' ? 'The rider' : cancelledBy === 'admin' ? 'GENDA support' : 'The passenger';
+      const recipients = new Set();
+      if (cancelledBy !== 'passenger' && ride.passenger_id) recipients.add(Number(ride.passenger_id));
+      if (cancelledBy !== 'rider' && riderProfile?.user_id) recipients.add(Number(riderProfile.user_id));
+      if (cancelledBy === 'admin') {
+        if (ride.passenger_id) recipients.add(Number(ride.passenger_id));
+        if (riderProfile?.user_id) recipients.add(Number(riderProfile.user_id));
+      }
+      for (const userId of recipients) {
+        if (!userId || Number(userId) === Number(req.user.id)) continue;
+        const [person] = await query('SELECT full_name FROM users WHERE id = ?', [userId]);
+        const cancelMail = tripCancelledEmail({ name: person?.full_name });
         await notifyUser(
-          other,
+          userId,
           cancelMail.subject,
-          'The trip was cancelled',
+          `${whoLabel} cancelled the trip.`,
           'trip_cancelled',
-          { ride_id: ride.id },
+          { ride_id: ride.id, cancelled_by: cancelledBy },
           cancelMail.html
         );
       }
@@ -1329,8 +1444,8 @@ async function pingLocation(req, res) {
   try {
     const lat = Number(req.body.lat);
     const lng = Number(req.body.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-      return fail(res, 'lat and lng required', 400);
+    if (!coordsInRwanda(lat, lng)) {
+      return fail(res, 'GPS is not accurate enough. Move outdoors and try again.', 400);
     }
     const [ride] = await query('SELECT * FROM rides WHERE id = ?', [req.params.id]);
     if (!ride) return fail(res, 'Ride not found', 404);

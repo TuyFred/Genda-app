@@ -1,0 +1,59 @@
+name: Deploy web to cPanel
+
+# Auto-deploy frontend web build when master changes.
+# Required GitHub secrets:
+#   CPANEL_FTP_HOST   e.g. ftp.gnitafrica.com
+#   CPANEL_FTP_USER
+#   CPANEL_FTP_PASSWORD
+#   CPANEL_FTP_REMOTE_DIR  e.g. /public_html  or /Genda-app
+#
+# Optional: also pull backend via cPanel Git Version Control pointing at this repo.
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'frontend/**'
+      - 'backend/public/**'
+      - '.github/workflows/deploy-cpanel.yml'
+  workflow_dispatch:
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend
+        working-directory: frontend
+        run: npm ci
+
+      - name: Export web
+        working-directory: frontend
+        env:
+          EXPO_PUBLIC_API_URL: https://api.gnitafrica.com
+          EXPO_PUBLIC_SOCKET_URL: https://api.gnitafrica.com
+        run: npx expo export --platform web
+
+      - name: Prepare public folder
+        run: |
+          mkdir -p deploy-out
+          cp -R frontend/dist/* deploy-out/ || cp -R frontend/web-build/* deploy-out/
+          if [ -f deploy/web-htaccess.txt ]; then cp deploy/web-htaccess.txt deploy-out/.htaccess; fi
+
+      - name: Upload via FTP
+        if: ${{ secrets.CPANEL_FTP_HOST != '' }}
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.CPANEL_FTP_HOST }}
+          username: ${{ secrets.CPANEL_FTP_USER }}
+          password: ${{ secrets.CPANEL_FTP_PASSWORD }}
+          local-dir: ./deploy-out/
+          server-dir: ${{ secrets.CPANEL_FTP_REMOTE_DIR }}
+          dangerous-clean-slate: false

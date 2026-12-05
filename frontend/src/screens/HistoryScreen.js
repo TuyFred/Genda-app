@@ -11,7 +11,7 @@ import {
   Linking,
   Platform,
 } from 'react-native';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { FontAwesome5 } from '@expo/vector-icons';
 import { rideApi } from '../services/api';
 import AppHeader from '../components/AppHeader';
 import AdminPager from '../components/admin/AdminPager';
@@ -67,7 +67,7 @@ function MetricTile({ icon, label, value, accent }) {
   return (
     <View style={[styles.metricTile, accent && styles.metricTileAccent]}>
       <View style={[styles.metricIcon, accent && styles.metricIconAccent]}>
-        <MaterialCommunityIcons name={icon} size={16} color={accent ? '#15803D' : Colors.primary} />
+        <FontAwesome5 name={icon} size={14} color={accent ? '#15803D' : Colors.primary} solid />
       </View>
       <Text style={[styles.metricValue, accent && styles.metricValueAccent]} numberOfLines={1}>
         {value}
@@ -101,7 +101,7 @@ function TripCard({ item, isRider, t, lang, onOpen, onCall }) {
           <Text style={styles.fareAmount}>{formatRwf(fare)}</Text>
         </View>
         <View style={styles.distBadge}>
-          <MaterialCommunityIcons name="map-marker-distance" size={14} color={Colors.primary} />
+          <FontAwesome5 name="route" size={13} color={Colors.primary} solid />
           <Text style={styles.distText}>{Number(item.distance_km || 0).toFixed(1)} km</Text>
         </View>
       </View>
@@ -154,7 +154,7 @@ function TripCard({ item, isRider, t, lang, onOpen, onCall }) {
               accessibilityRole="button"
               accessibilityLabel={t('call') || 'Call'}
             >
-              <MaterialCommunityIcons name="phone" size={18} color={Colors.primary} />
+              <FontAwesome5 name="phone" size={16} color={Colors.primary} solid />
             </TouchableOpacity>
           ) : null}
         </View>
@@ -162,10 +162,11 @@ function TripCard({ item, isRider, t, lang, onOpen, onCall }) {
 
       {item.arrived_confirmed != null ? (
         <View style={styles.arriveRow}>
-          <MaterialCommunityIcons
-            name={Number(item.arrived_confirmed) === 1 ? 'check-circle' : 'close-circle-outline'}
+          <FontAwesome5
+            name={Number(item.arrived_confirmed) === 1 ? 'check-circle' : 'times-circle'}
             size={14}
             color={Number(item.arrived_confirmed) === 1 ? '#16A34A' : Colors.muted}
+            solid
           />
           <Text style={styles.arriveText}>
             {Number(item.arrived_confirmed) === 1 ? t('historyArrived') : t('historyNotArrived')}
@@ -176,7 +177,7 @@ function TripCard({ item, isRider, t, lang, onOpen, onCall }) {
 
       <View style={styles.tripFooter}>
         <Text style={styles.viewRoute}>{t('viewSavedRoute')}</Text>
-        <MaterialCommunityIcons name="chevron-right" size={18} color={Colors.primary} />
+        <FontAwesome5 name="chevron-right" size={14} color={Colors.primary} solid />
       </View>
     </TouchableOpacity>
   );
@@ -267,9 +268,9 @@ export default function HistoryScreen({ navigation }) {
   };
 
   const tabs = [
-    { key: 'trips', label: t('myTrips'), icon: 'motorbike' },
-    { key: 'places', label: t('myPlaces'), icon: 'map-marker-radius' },
-    { key: 'stats', label: t('myStats'), icon: 'chart-box-outline' },
+    { key: 'trips', label: t('myTrips'), icon: 'motorcycle' },
+    { key: 'places', label: t('myPlaces'), icon: 'map-marker-alt' },
+    { key: 'stats', label: t('myStats'), icon: 'chart-bar' },
   ];
 
   const summary = stats ? (
@@ -277,13 +278,13 @@ export default function HistoryScreen({ navigation }) {
       {isRider ? (
         <>
           <MetricTile
-            icon="cash-multiple"
+            icon="money-bill-wave"
             label={t('earnings') || 'Earnings'}
             value={formatRwf(stats.total_fare_rwf ?? stats.total_earnings)}
             accent
           />
           <MetricTile
-            icon="check-decagram"
+            icon="check-circle"
             label={t('completed')}
             value={String(stats.completed_trips ?? 0)}
           />
@@ -295,14 +296,14 @@ export default function HistoryScreen({ navigation }) {
         </>
       ) : (
         <>
-          <MetricTile icon="motorbike" label={t('totalTrips')} value={String(stats.total_trips ?? 0)} />
+          <MetricTile icon="motorcycle" label={t('totalTrips')} value={String(stats.total_trips ?? 0)} />
           <MetricTile
-            icon="check-decagram"
+            icon="check-circle"
             label={t('completed')}
             value={String(stats.completed_trips ?? 0)}
           />
           <MetricTile
-            icon="map-marker-distance"
+            icon="route"
             label={t('totalDistance')}
             value={`${Number(stats.total_distance_km || 0).toFixed(1)} km`}
           />
@@ -325,7 +326,7 @@ export default function HistoryScreen({ navigation }) {
       {summary}
 
       <View style={styles.searchWrap}>
-        <MaterialCommunityIcons name="magnify" size={20} color={Colors.muted} />
+        <FontAwesome5 name="search" size={16} color={Colors.muted} solid />
         <TextInput
           style={styles.search}
           placeholder={
@@ -340,7 +341,7 @@ export default function HistoryScreen({ navigation }) {
         />
         {search ? (
           <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-            <MaterialCommunityIcons name="close-circle" size={18} color={Colors.muted} />
+            <FontAwesome5 name="times-circle" size={16} color={Colors.muted} solid />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -378,10 +379,11 @@ export default function HistoryScreen({ navigation }) {
               accessibilityRole="tab"
               accessibilityState={{ selected: on }}
             >
-              <MaterialCommunityIcons
+              <FontAwesome5
                 name={tab.icon}
-                size={15}
+                size={14}
                 color={on ? Colors.primary : Colors.muted}
+                solid
               />
               <Text style={[styles.segmentText, on && styles.segmentTextOn]} numberOfLines={1}>
                 {tab.label}
@@ -396,7 +398,7 @@ export default function HistoryScreen({ navigation }) {
   const empty = (
     <View style={styles.emptyBox}>
       <View style={styles.emptyIcon}>
-        <MaterialCommunityIcons name="motorbike" size={28} color={Colors.primary} />
+        <FontAwesome5 name="motorcycle" size={22} color={Colors.primary} solid />
       </View>
       <Text style={styles.emptyTitle}>{t('noRidesYet')}</Text>
       <Text style={styles.emptySub}>
@@ -470,7 +472,7 @@ export default function HistoryScreen({ navigation }) {
                         {p.phone ? displayRwandaPhone(p.phone) : '—'} · {p.trips} {t('tripsCount')}
                       </Text>
                     </View>
-                    <MaterialCommunityIcons name="phone-outline" size={20} color={Colors.primary} />
+                    <FontAwesome5 name="phone" size={16} color={Colors.primary} solid />
                   </TouchableOpacity>
                 ))}
               </>

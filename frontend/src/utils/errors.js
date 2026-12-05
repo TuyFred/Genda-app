@@ -2,6 +2,14 @@
 // Usage: const key = mapErrorToKey(message); const text = t(key);
 
 const RULES = [
+  { match: /network error|failed to fetch|econnaborted|network request failed|timeout of \d+/i, key: 'connectionFailed' },
+  { match: /pickup must be your live location inside rwanda/i, key: 'pickupOutsideRwanda' },
+  { match: /destination must be inside rwanda/i, key: 'dropoffOutsideRwanda' },
+  { match: /gps is not accurate enough/i, key: 'gpsInaccurate' },
+  { match: /booking is already being sent/i, key: 'bookingInProgress' },
+  { match: /already updated|refresh and try again/i, key: 'tripAlreadyUpdated' },
+  { match: /you cannot cancel|not allowed|insufficient permissions|authentication required|invalid or expired token/i, key: 'errNotAllowed' },
+  { match: /no longer available|ride not found/i, key: 'errRideGone' },
   { match: /valid (rwanda )?phone|phone number is required|valid phone required|country code/i, key: 'phoneFormatHint' },
   { match: /does not look real|provide a real email|real email address|could not send verification/i, key: 'provideRealEmail' },
   { match: /email is required|valid email is required/i, key: 'namePhoneEmailPassword' },

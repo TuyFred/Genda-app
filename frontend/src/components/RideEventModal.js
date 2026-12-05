@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -12,8 +12,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../constants/brand';
-import CompanyLogo from './CompanyLogo';
+import GendaLogo from './GendaLogo';
 import { useLanguage } from '../context/LanguageContext';
+import { confirmAction } from '../utils/confirm';
 
 const GREEN = '#16A34A';
 
@@ -37,6 +38,7 @@ export default function RideEventModal({ event, onDismiss }) {
   const { height } = useWindowDimensions();
   const [busy, setBusy] = useState(null);
   const [tick, setTick] = useState(Date.now());
+  const actionLock = useRef(false);
 
   useEffect(() => {
     if (!event?.offer_expires_at) return undefined;
@@ -69,7 +71,8 @@ export default function RideEventModal({ event, onDismiss }) {
   void tick;
 
   const runPrimary = async () => {
-    if (busy) return;
+    if (actionLock.current || busy) return;
+    actionLock.current = true;
     setBusy('primary');
     try {
       await onPrimary?.();
@@ -77,12 +80,21 @@ export default function RideEventModal({ event, onDismiss }) {
     } catch {
       /* parent shows error */
     } finally {
+      actionLock.current = false;
       setBusy(null);
     }
   };
 
   const runSecondary = async () => {
-    if (busy) return;
+    if (actionLock.current || busy) return;
+    const yes = await confirmAction({
+      title: secondaryLabel || t('reject'),
+      message: t('declineRequestConfirm'),
+      confirmLabel: secondaryLabel || t('reject'),
+      cancelLabel: t('keepTrip'),
+    });
+    if (!yes || actionLock.current) return;
+    actionLock.current = true;
     setBusy('secondary');
     try {
       await onSecondary?.();
@@ -90,6 +102,7 @@ export default function RideEventModal({ event, onDismiss }) {
     } catch {
       /* parent shows error */
     } finally {
+      actionLock.current = false;
       setBusy(null);
     }
   };
@@ -102,7 +115,7 @@ export default function RideEventModal({ event, onDismiss }) {
     return (
       <Modal visible transparent animationType="slide" onRequestClose={onDismiss}>
         <View style={[styles.offerRoot, { paddingTop: topPad, paddingBottom: bottomPad, minHeight: height }]}>
-          <CompanyLogo size={44} style={{ marginBottom: 8 }} />
+          <GendaLogo size={44} style={{ marginBottom: 8 }} />
           <Text style={styles.offerHero}>{t('newRideRequestTitle')}</Text>
           <View style={styles.offerAvatar}>
             <Text style={styles.offerAvatarLetter}>{(name || '?').charAt(0).toUpperCase()}</Text>
@@ -166,7 +179,7 @@ export default function RideEventModal({ event, onDismiss }) {
           <View style={[styles.iconWrap, { backgroundColor: `${accent}22` }]}>
             <Text style={styles.icon}>{icon}</Text>
           </View>
-          <CompanyLogo size={40} style={styles.logo} />
+          <GendaLogo size={40} style={styles.logo} />
           <Text style={styles.title}>{title}</Text>
           <ScrollView style={styles.bodyScroll} contentContainerStyle={styles.bodyScrollInner}>
             <Text style={styles.body}>{body}</Text>

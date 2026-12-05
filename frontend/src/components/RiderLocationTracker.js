@@ -194,9 +194,9 @@ export default function RiderLocationTracker() {
           if (!cancelled) await pushLocation(coords);
         },
         {
-          accuracy: isOnline ? Location.Accuracy.BestForNavigation : Location.Accuracy.Balanced,
-          timeInterval: isOnline ? 2000 : 20000,
-          distanceInterval: isOnline ? 5 : 50,
+          accuracy: isOnline ? Location.Accuracy.High : Location.Accuracy.Balanced,
+          timeInterval: isOnline ? 3000 : 25000,
+          distanceInterval: isOnline ? 8 : 60,
         }
       );
 
@@ -217,7 +217,7 @@ export default function RiderLocationTracker() {
             foregroundService: {
               notificationTitle: 'GENDA',
               notificationBody: 'On duty — live GPS is sharing your location with passengers.',
-              notificationColor: '#7B61FF',
+              notificationColor: '#0A2A6B',
             },
           });
         }
