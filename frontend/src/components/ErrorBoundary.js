@@ -24,6 +24,10 @@ export default class ErrorBoundary extends React.Component {
     const { error } = this.state;
     if (!error) return this.props.children;
 
+    if (this.props.fallback !== undefined) {
+      return this.props.fallback;
+    }
+
     return (
       <View style={styles.root}>
         <Text style={styles.title}>Something went wrong</Text>

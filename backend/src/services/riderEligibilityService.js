@@ -8,7 +8,8 @@ const { subscriptionActive } = require('../utils/helpers');
 async function enforceRiderEligibility(rider, { requireOnline = false } = {}) {
   if (!rider) return { ok: false, reason: 'Rider profile not found', code: 404 };
 
-  if (!rider.is_verified) {
+  // Admin Put On duty before verify — still allow duty/nearby until revoked
+  if (!rider.is_verified && Number(rider.admin_force_duty) !== 1) {
     return {
       ok: false,
       reason: 'Wait for admin approval after you upload your documents in the rider portal.',

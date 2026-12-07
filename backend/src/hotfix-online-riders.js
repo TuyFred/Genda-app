@@ -89,7 +89,7 @@ async function findMatchable(lat, lng, radiusKm, excludeIds = []) {
        ORDER BY vv.id DESC LIMIT 1
      )
      WHERE r.is_online = 1
-       AND r.is_verified = 1
+       AND (r.is_verified = 1 OR IFNULL(r.admin_force_duty, 0) = 1)
        AND r.current_lat IS NOT NULL
        AND r.current_lng IS NOT NULL
        AND u.is_active = 1
@@ -147,6 +147,13 @@ async function findMatchable(lat, lng, radiusKm, excludeIds = []) {
 }
 
 function install(app) {
+  try {
+    const { ensureRiderForceDutyColumn } = require('./utils/ensureRiderForceDutyColumn');
+    ensureRiderForceDutyColumn().catch(() => {});
+  } catch {
+    /* optional */
+  }
+
   app.get('/api/riders/presence', async (_req, res) => {
     try {
       await releaseStuck();
@@ -158,7 +165,7 @@ function install(app) {
          WHERE is_online = 1 AND current_lat IS NOT NULL AND current_lng IS NOT NULL`
       );
       const [verifiedOnline] = await query(
-        `SELECT COUNT(*) AS n FROM riders WHERE is_online = 1 AND is_verified = 1`
+        `SELECT COUNT(*) AS n FROM riders WHERE is_online = 1 AND (is_verified = 1 OR IFNULL(admin_force_duty, 0) = 1)`
       );
       const near = await findMatchable(-1.9441, 30.0619, 80, []);
       const any = await findMatchable(-1.9441, 30.0619, 20000, []);

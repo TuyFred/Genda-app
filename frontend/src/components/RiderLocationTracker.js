@@ -128,7 +128,9 @@ export default function RiderLocationTracker() {
   useEffect(() => {
     let cancelled = false;
     const isOnline = riderIsOnline(rider) || !!rideIdRef.current;
-    const shouldTrack = user?.role === 'rider' && !!rider?.id;
+    // GPS only while on duty or on an active trip — stop after trip if rider goes offline
+    const shouldTrack =
+      user?.role === 'rider' && !!rider?.id && (riderIsOnline(rider) || !!rideIdRef.current);
 
     const stopForegroundWatch = () => {
       if (watchRef.current) {

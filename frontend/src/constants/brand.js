@@ -1,24 +1,24 @@
 export const Colors = {
-  /** Navy from official GENDA mark */
-  primary: '#0A2A6B',
-  primaryDeep: '#061A45',
-  primarySoft: '#E8EEF8',
-  secondary: '#0E3A8C',
-  /** Yellow pin / CTAs */
-  accent: '#FAD201',
-  cta: '#FAD201',
-  onCta: '#061A45',
-  background: '#F5F7FB',
+  /** Soft professional blues (auth / home mockup) */
+  primary: '#3B7DD8',
+  primaryDeep: '#2F6AB8',
+  primarySoft: '#E8F1FC',
+  secondary: '#357ABD',
+  /** CTAs use blue — no yellow in UI */
+  accent: '#4A90E2',
+  cta: '#4A90E2',
+  onCta: '#FFFFFF',
+  background: '#F4F8FD',
   surface: '#FFFFFF',
-  onSurface: '#0A1A33',
-  muted: '#4A5B7F',
-  border: '#DCE3F0',
+  onSurface: '#1A3A6B',
+  muted: '#6B7F9C',
+  border: '#D5E3F5',
   danger: '#E5484D',
   whatsapp: '#25D366',
-  footer: '#061A45',
-  overlay: 'rgba(6, 26, 69, 0.5)',
+  footer: '#2F6AB8',
+  overlay: 'rgba(0, 0, 0, 0.45)',
   success: '#16A34A',
-  mapPin: '#0E3A8C',
+  mapPin: '#3B7DD8',
 };
 
 export const COMPANY = {
@@ -82,6 +82,7 @@ export const ONBOARD_SLIDES = [
     titleKey: null,
     subtitleKey: null,
     ctaKey: 'getStarted',
+    tools: ['map', 'gps', 'places'],
   },
   {
     id: 'book',
@@ -90,6 +91,16 @@ export const ONBOARD_SLIDES = [
     titleKey: 'onboardBookTitle',
     subtitleKey: 'onboardBookSub',
     ctaKey: 'next',
+    tools: ['map', 'fare'],
+  },
+  {
+    id: 'places',
+    kind: 'copy',
+    image: require('../../assets/hero/kigali-hills.png'),
+    titleKey: 'onboardPlacesTitle',
+    subtitleKey: 'onboardPlacesSub',
+    ctaKey: 'next',
+    tools: ['places', 'map'],
   },
   {
     id: 'track',
@@ -98,5 +109,6 @@ export const ONBOARD_SLIDES = [
     titleKey: 'onboardTrackTitle',
     subtitleKey: 'onboardTrackSub',
     ctaKey: 'createAccount',
+    tools: ['gps', 'live'],
   },
 ];

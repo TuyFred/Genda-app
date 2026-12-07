@@ -57,8 +57,8 @@ export function useWebLayout() {
 }
 
 export function homeHeroHeight(width, height, isWeb = true) {
-  // Phone / Expo Go — taller hero so photos read well without heavy overlays
-  if (!isWeb) return Math.min(Math.round(height * 0.48), 380);
+  // Phone / Expo Go — balanced hero so photo + sheet fit one composition
+  if (!isWeb) return Math.min(Math.round(height * 0.52), 420);
 
   const short = height < 700;
   const tiny = height < 560;

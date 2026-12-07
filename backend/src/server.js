@@ -16,7 +16,7 @@ const { privacyHtml, termsHtml } = require('./legalPages');
 const { seedIfEmpty } = require('./config/seed');
 const { isConfigured: brevoReady } = require('./services/emailService');
 
-const API_VERSION = '1.5.4';
+const API_VERSION = '1.5.6';
 const appRoot = path.join(__dirname, '..');
 const publicRoot = path.join(appRoot, 'public');
 const webCandidates = [
@@ -242,7 +242,9 @@ app.get('/health', async (_req, res) => {
     web_js: webBundleReady(),
     web: webDebugInfo(),
     google_maps: false,
+    openstreetmap: true,
     live_gps_map: true,
+    live_socket: true,
     brevo: brevoReady(),
     time: new Date().toISOString(),
   });
@@ -372,6 +374,12 @@ async function start() {
 
   try {
     await ensureDb();
+    try {
+      const { ensureRiderForceDutyColumn } = require('./utils/ensureRiderForceDutyColumn');
+      await ensureRiderForceDutyColumn();
+    } catch (colErr) {
+      console.warn('[GENDA] admin_force_duty ensure:', colErr.message);
+    }
   } catch (err) {
     console.error('Database not ready:', err.message);
     // On cPanel, keep the process alive so /health can still respond

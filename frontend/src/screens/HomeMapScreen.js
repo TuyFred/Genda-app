@@ -187,7 +187,7 @@ export default function HomeMapScreen({ navigation }) {
       <AppHeader navigation={navigation} title={t('findMotors')} />
       <MapView
         ref={mapRef}
-        style={StyleSheet.absoluteFill}
+        style={styles.mapFill}
         initialRegion={
           location
             ? { ...location, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }
@@ -360,9 +360,14 @@ export default function HomeMapScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
+  container: { flex: 1, backgroundColor: '#D6E4F5' },
   containerDesktop: { flexDirection: 'row' },
-  mapPane: { ...StyleSheet.absoluteFillObject },
+  mapPane: { ...StyleSheet.absoluteFillObject, backgroundColor: '#D6E4F5' },
+  mapFill: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
+  },
   mapPaneDesktop: {
     position: 'relative',
     flex: 1,

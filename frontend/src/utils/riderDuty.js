@@ -23,9 +23,16 @@ export function riderDocsReady(rider) {
   );
 }
 
-/** Verified + active subscription/trial + docs + plate. */
+/** Admin Put On duty before verify — rider may carry without full approval. */
+export function riderForceDuty(rider) {
+  return Number(rider?.admin_force_duty) === 1;
+}
+
+/** Verified (or admin force-duty) + active subscription/trial + docs + plate. */
 export function canRiderGoOnDuty(rider) {
-  return !!rider?.is_verified && riderSubscriptionOk(rider) && riderDocsReady(rider);
+  if (!riderSubscriptionOk(rider)) return false;
+  if (riderForceDuty(rider)) return true;
+  return !!rider?.is_verified && riderDocsReady(rider);
 }
 
 export function riderIsOnline(rider) {
@@ -45,26 +52,32 @@ export function riderHasFreshGps(rider, maxAgeMs = 120 * 60 * 1000) {
 
 /** Checklist items for going On duty (UI). */
 export function riderDutyChecklist(rider) {
+  const forced = riderForceDuty(rider);
   return [
-    { key: 'verified', ok: !!rider?.is_verified, labelKey: 'checkVerified' },
+    {
+      key: 'verified',
+      ok: !!rider?.is_verified || forced,
+      labelKey: forced && !rider?.is_verified ? 'checkForceDuty' : 'checkVerified',
+    },
     {
       key: 'docs',
-      ok: riderDocsReady(rider),
+      ok: forced || riderDocsReady(rider),
       labelKey: 'checkDocs',
     },
     { key: 'sub', ok: riderSubscriptionOk(rider), labelKey: 'checkSubscription' },
-  // GPS is checked at toggle time; show as OK when offline so other gates stay primary
-  {
-    key: 'gps',
-    ok: !riderIsOnline(rider) || riderHasFreshGps(rider),
-    labelKey: 'checkGps',
-  },
-];
+    // GPS is checked at toggle time; show as OK when offline so other gates stay primary
+    {
+      key: 'gps',
+      ok: !riderIsOnline(rider) || riderHasFreshGps(rider),
+      labelKey: 'checkGps',
+    },
+  ];
 }
 
 /** Why On duty is locked — for UI hints. */
 export function riderDutyBlockReason(rider, t) {
   if (!rider) return t?.('error') || 'Rider profile missing';
+  if (riderForceDuty(rider) && riderSubscriptionOk(rider)) return null;
   if (!rider.is_verified) return t?.('onlineHintPending') || 'Waiting for admin approval.';
   if (!riderDocsReady(rider)) {
     return (

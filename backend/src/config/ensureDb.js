@@ -83,22 +83,35 @@ async function ensureDb() {
     await query(
       `INSERT INTO pricing_config
        (name, base_fare, per_km, per_minute, minimum_fare, max_fare, night_fee_percent, night_start_hour, night_end_hour, is_active)
-       VALUES ('default_kigali', 500, 125, 0, 500, 5000, 5, 1, 5, 1)`
+       VALUES ('default_kigali', 500, 130, 0, 500, 8000, 5, 1, 5, 1)`
     );
   } else {
-    // Migrate old flat per-km defaults → Kigali base + per-km (≈1500 RWF for 8 km)
+    // Migrate old flat per-km defaults → Kigali base + per-km (7.4 km ≈ 1,460 RWF)
     await query(
       `UPDATE pricing_config
-       SET base_fare = 500, per_km = 125, minimum_fare = 500, max_fare = GREATEST(IFNULL(max_fare, 4000), 5000)
+       SET base_fare = 500, per_km = 130, minimum_fare = 500, max_fare = GREATEST(IFNULL(max_fare, 4000), 8000)
        WHERE is_active = 1
          AND IFNULL(base_fare, 0) = 0
          AND per_km IN (150, 200)`
     );
+    // Soft upgrade previous passenger defaults → market reference 130/km (7.4 km ≈ 1,460 RWF)
+    await query(
+      `UPDATE pricing_config
+       SET base_fare = 500, per_km = 130, minimum_fare = 500,
+           max_fare = GREATEST(IFNULL(max_fare, 5000), 8000)
+       WHERE is_active = 1
+         AND IFNULL(base_fare, 500) IN (0, 400, 500)
+         AND per_km IN (100, 120, 125)`
+    );
   }
 
   await addColumnIfMissing('rides', 'route_coordinates', 'JSON NULL');
+  await addColumnIfMissing('rides', 'planned_route_coordinates', 'JSON NULL');
   await addColumnIfMissing('rides', 'estimated_duration_seconds', 'INT NULL');
   await addColumnIfMissing('rides', 'actual_duration_seconds', 'INT NULL');
+  await addColumnIfMissing('rides', 'accepted_at', 'DATETIME NULL');
+  await addColumnIfMissing('rides', 'started_at', 'DATETIME NULL');
+  await addColumnIfMissing('rides', 'completed_at', 'DATETIME NULL');
 
   await addColumnIfMissing('riders', 'license_photo_url', 'VARCHAR(500) NULL');
   await addColumnIfMissing('riders', 'national_id_photo_url', 'VARCHAR(500) NULL');

@@ -88,10 +88,16 @@ export default function AdminDashboardScreen({ navigation, route }) {
   const [rides, setRides] = useState([]);
   const [liveRiders, setLiveRiders] = useState([]);
   const [liveTrips, setLiveTrips] = useState([]);
-  const [liveFleetFilter, setLiveFleetFilter] = useState('online'); // online | free | busy | pending | all
+  const [recentEnded, setRecentEnded] = useState([]);
+  const [liveFleetFilter, setLiveFleetFilter] = useState('online'); // online | free | busy | offline | pending | all
+  const [liveTripBoard, setLiveTripBoard] = useState('live'); // live | booked | on_trip | ended
   const [liveOnlineCount, setLiveOnlineCount] = useState(0);
+  const [liveOfflineCount, setLiveOfflineCount] = useState(0);
   const [liveFreeCount, setLiveFreeCount] = useState(0);
   const [liveBusyCount, setLiveBusyCount] = useState(0);
+  const [liveBookedCount, setLiveBookedCount] = useState(0);
+  const [liveOnTripCount, setLiveOnTripCount] = useState(0);
+  const [liveEndedCount, setLiveEndedCount] = useState(0);
   const [livePendingOffers, setLivePendingOffers] = useState(0);
   const [liveNeedsGpsCount, setLiveNeedsGpsCount] = useState(0);
   const [liveOnDutyGpsCount, setLiveOnDutyGpsCount] = useState(0);
@@ -139,7 +145,7 @@ export default function AdminDashboardScreen({ navigation, route }) {
   const listScrollRef = useRef(null);
   const [priceForm, setPriceForm] = useState({
     base_fare: '500',
-    per_km: '125',
+    per_km: '130',
     minimum_fare: '500',
     night_fee_percent: '5',
     max_fare: '5000',
@@ -178,7 +184,7 @@ export default function AdminDashboardScreen({ navigation, route }) {
     if (pr) {
       setPriceForm({
         base_fare: String(pr.base_fare ?? 500),
-        per_km: String(pr.per_km ?? 125),
+        per_km: String(pr.per_km ?? 130),
         minimum_fare: String(pr.minimum_fare ?? 500),
         night_fee_percent: String(pr.night_fee_percent ?? 5),
         max_fare: String(pr.max_fare ?? 5000),
@@ -249,7 +255,14 @@ export default function AdminDashboardScreen({ navigation, route }) {
         const trips = live.data.data.live_trips || [];
         setLiveRiders(riders);
         setLiveTrips(trips);
+        setRecentEnded(live.data.data.recent_ended || []);
         setLiveOnlineCount(Number(live.data.data.online_count || riders.filter((r) => Number(r.is_online) === 1).length));
+        setLiveOfflineCount(
+          Number(
+            live.data.data.offline_count ??
+              riders.filter((r) => Number(r.is_online) !== 1).length
+          )
+        );
         setLiveFreeCount(
           Number(
             live.data.data.free_count ??
@@ -262,6 +275,14 @@ export default function AdminDashboardScreen({ navigation, route }) {
               riders.filter((r) => Number(r.is_online) === 1 && r.busy).length
           )
         );
+        setLiveBookedCount(Number(live.data.data.booked_count || trips.filter((tr) => tr.status === 'requested').length));
+        setLiveOnTripCount(
+          Number(
+            live.data.data.on_trip_count ||
+              trips.filter((tr) => ['accepted', 'rider_arrived', 'in_progress'].includes(tr.status)).length
+          )
+        );
+        setLiveEndedCount(Number(live.data.data.ended_count || (live.data.data.recent_ended || []).length));
         setLivePendingOffers(
           Number(live.data.data.pending_offers ?? trips.filter((tr) => tr.unanswered).length)
         );
@@ -360,14 +381,19 @@ export default function AdminDashboardScreen({ navigation, route }) {
         const live = await adminApi.live();
         setLiveRiders(live.data.data.riders || []);
         setLiveTrips(live.data.data.live_trips || []);
+        setRecentEnded(live.data.data.recent_ended || []);
         setLiveOnlineCount(
           Number(
             live.data.data.online_count ||
               (live.data.data.riders || []).filter((r) => Number(r.is_online) === 1).length
           )
         );
+        setLiveOfflineCount(Number(live.data.data.offline_count || 0));
         setLiveFreeCount(Number(live.data.data.free_count || 0));
         setLiveBusyCount(Number(live.data.data.busy_count || 0));
+        setLiveBookedCount(Number(live.data.data.booked_count || 0));
+        setLiveOnTripCount(Number(live.data.data.on_trip_count || 0));
+        setLiveEndedCount(Number(live.data.data.ended_count || 0));
         setLivePendingOffers(Number(live.data.data.pending_offers || 0));
         setLiveNeedsGpsCount(Number(live.data.data.needs_gps_count || 0));
         setLiveOnDutyGpsCount(Number(live.data.data.on_duty_with_gps || 0));
@@ -419,15 +445,35 @@ export default function AdminDashboardScreen({ navigation, route }) {
           current_lng: p.lng != null ? p.lng : next[idx].current_lng,
         };
         setLiveOnlineCount(next.filter((r) => Number(r.is_online) === 1).length);
+        setLiveOfflineCount(next.filter((r) => Number(r.is_online) !== 1).length);
+        return next;
+      });
+    };
+    const onPassengerLoc = (p) => {
+      if (!p?.ride_id || p.lat == null || p.lng == null) return;
+      setLiveTrips((prev) => {
+        const idx = prev.findIndex((r) => String(r.id) === String(p.ride_id));
+        if (idx < 0) return prev;
+        const next = [...prev];
+        next[idx] = {
+          ...next[idx],
+          passenger_lat: p.lat,
+          passenger_lng: p.lng,
+          passenger_location_at: p.at || new Date().toISOString(),
+        };
         return next;
       });
     };
     socket.on('rider:location', onLoc);
     socket.on('rider:status', onStatus);
+    socket.on('passenger:location', onPassengerLoc);
+    socket.on('ride:updated', tick);
     return () => {
       clearInterval(id);
       socket.off('rider:location', onLoc);
       socket.off('rider:status', onStatus);
+      socket.off('passenger:location', onPassengerLoc);
+      socket.off('ride:updated', tick);
     };
   }, [tab, isDesktop]);
 
@@ -689,30 +735,39 @@ export default function AdminDashboardScreen({ navigation, route }) {
   ];
 
   const needle = q.toLowerCase();
-  const liveRiderRows = liveRiders.filter((r) => {
-    if (liveFleetFilter === 'online' && Number(r.is_online) !== 1) return false;
-    if (liveFleetFilter === 'free' && !(Number(r.is_online) === 1 && (r.free || r.map_status === 'available'))) {
-      return false;
-    }
-    if (
-      liveFleetFilter === 'busy' &&
-      !(Number(r.is_online) === 1 && (r.busy || ['on_trip', 'approaching', 'offer_pending'].includes(r.map_status)))
-    ) {
-      return false;
-    }
-    if (liveFleetFilter === 'pending' && r.map_status !== 'offer_pending') return false;
-    if (liveFleetFilter === 'needs_gps' && !r.needs_gps) return false;
-    if (!needle) return true;
-    return `${r.full_name} ${r.phone || ''} ${r.plate_number || ''} ${r.map_status || ''}`
-      .toLowerCase()
-      .includes(needle);
-  });
+  const liveRiderRows = liveRiders
+    .filter((r) => {
+      if (liveFleetFilter === 'online' && Number(r.is_online) !== 1) return false;
+      if (liveFleetFilter === 'offline' && Number(r.is_online) === 1) return false;
+      if (liveFleetFilter === 'free' && !(Number(r.is_online) === 1 && (r.free || r.map_status === 'available'))) {
+        return false;
+      }
+      if (
+        liveFleetFilter === 'busy' &&
+        !(Number(r.is_online) === 1 && (r.busy || ['on_trip', 'approaching', 'offer_pending'].includes(r.map_status)))
+      ) {
+        return false;
+      }
+      if (liveFleetFilter === 'pending' && r.map_status !== 'offer_pending') return false;
+      if (liveFleetFilter === 'needs_gps' && !r.needs_gps) return false;
+      if (!needle) return true;
+      return `${r.full_name} ${r.phone || ''} ${r.plate_number || ''} ${r.map_status || ''}`
+        .toLowerCase()
+        .includes(needle);
+    })
+    .sort((a, b) => {
+      // Offline board: most recent GPS first so admins see last known location clearly
+      if (liveFleetFilter !== 'offline') return 0;
+      const ta = a.last_location_at ? new Date(a.last_location_at).getTime() : 0;
+      const tb = b.last_location_at ? new Date(b.last_location_at).getTime() : 0;
+      return tb - ta;
+    });
   const mapRiders = liveRiders.filter((r) => {
     if (!Number.isFinite(Number(r.current_lat)) || !Number.isFinite(Number(r.current_lng))) {
       return false;
     }
-    // Always show every on-duty rider with GPS on the map for online/free/busy
     if (liveFleetFilter === 'online' && Number(r.is_online) !== 1) return false;
+    if (liveFleetFilter === 'offline' && Number(r.is_online) === 1) return false;
     if (liveFleetFilter === 'free' && !(Number(r.is_online) === 1 && (r.free || r.map_status === 'available'))) {
       return false;
     }
@@ -723,10 +778,22 @@ export default function AdminDashboardScreen({ navigation, route }) {
       return false;
     }
     if (liveFleetFilter === 'pending' && r.map_status !== 'offer_pending') return false;
-    if (liveFleetFilter === 'needs_gps') return false; // no pin without GPS
+    if (liveFleetFilter === 'needs_gps') return false;
     return true;
   });
-  const liveTripRows = liveTrips.filter((r) => {
+  const boardSource =
+    liveTripBoard === 'ended' ? recentEnded : liveTrips;
+  const liveTripRows = boardSource.filter((r) => {
+    if (liveTripBoard === 'booked' && r.status !== 'requested') return false;
+    if (
+      liveTripBoard === 'on_trip' &&
+      !['accepted', 'rider_arrived', 'in_progress'].includes(r.status)
+    ) {
+      return false;
+    }
+    if (liveTripBoard === 'ended' && !['completed', 'cancelled', 'no_rider'].includes(r.status)) {
+      return false;
+    }
     if (liveFleetFilter === 'pending' && !r.unanswered && r.request_label !== 'waiting_reply') {
       return false;
     }
@@ -752,6 +819,24 @@ export default function AdminDashboardScreen({ navigation, route }) {
       return new Date(r.last_location_at).toLocaleString();
     } catch {
       return t('locationNever');
+    }
+  };
+
+  /** Careful Kigali date/time for admin trip timeline */
+  const formatTripWhen = (value) => {
+    if (!value) return '—';
+    try {
+      return new Date(value).toLocaleString('en-GB', {
+        timeZone: 'Africa/Kigali',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+    } catch {
+      return String(value);
     }
   };
 
@@ -1261,22 +1346,22 @@ export default function AdminDashboardScreen({ navigation, route }) {
                 >
                   <Text style={styles.actionText}>{r.is_active ? t('suspend') : t('activate')}</Text>
                 </TouchableOpacity>
-                {r.is_verified ? (
-                  Number(r.is_online) === 1 ? (
-                    <TouchableOpacity
-                      style={[styles.actionBtn, styles.actionDanger]}
-                      onPress={() => forceOffline(r)}
-                    >
-                      <Text style={[styles.actionText, { color: Colors.danger }]}>
-                        {t('forceOffline')}
-                      </Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity style={styles.actionBtn} onPress={() => forceOnline(r)}>
-                      <Text style={styles.actionText}>{t('forceOnline')}</Text>
-                    </TouchableOpacity>
-                  )
-                ) : null}
+                {Number(r.is_online) === 1 ? (
+                  <TouchableOpacity
+                    style={[styles.actionBtn, styles.actionDanger]}
+                    onPress={() => forceOffline(r)}
+                  >
+                    <Text style={[styles.actionText, { color: Colors.danger }]}>
+                      {t('forceOffline')}
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity style={styles.actionBtn} onPress={() => forceOnline(r)}>
+                    <Text style={styles.actionText}>
+                      {r.is_verified ? t('forceOnline') : t('forceOnline') + ' ★'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
                 {canGrantFree ? (
                   <TouchableOpacity
                     style={styles.actionBtn}
@@ -1417,6 +1502,9 @@ export default function AdminDashboardScreen({ navigation, route }) {
                     }}
                   >
                     <Text style={styles.miniBtnText}>{t('reject')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.miniBtn} onPress={() => forceOnline(r)}>
+                    <Text style={styles.miniBtnText}>{t('forceOnline')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1653,6 +1741,14 @@ export default function AdminDashboardScreen({ navigation, route }) {
                   })}
                 </Text>
                 <Text style={styles.liveCount}>
+                  {t('liveOpsStats', {
+                    booked: liveBookedCount,
+                    onTrip: liveOnTripCount,
+                    ended: liveEndedCount,
+                    offline: liveOfflineCount,
+                  })}
+                </Text>
+                <Text style={styles.liveCount}>
                   {t('liveGpsStats', {
                     withGps: liveOnDutyGpsCount,
                     needsGps: liveNeedsGpsCount,
@@ -1666,6 +1762,7 @@ export default function AdminDashboardScreen({ navigation, route }) {
             <View style={styles.liveFilterRow}>
               {[
                 { key: 'online', label: t('onlineOnly') },
+                { key: 'offline', label: `${t('offline')} (${liveOfflineCount})` },
                 { key: 'free', label: t('freeRiders') },
                 { key: 'busy', label: t('busyRiders') },
                 { key: 'pending', label: t('pendingOffersFilter') },
@@ -1681,6 +1778,27 @@ export default function AdminDashboardScreen({ navigation, route }) {
                   }}
                 >
                   <Text style={[styles.tabText, liveFleetFilter === f.key && styles.tabTextOn]}>
+                    {f.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <View style={styles.liveFilterRow}>
+              {[
+                { key: 'live', label: t('liveTripsBoard') },
+                { key: 'booked', label: `${t('bookedTripsBoard')} (${liveBookedCount})` },
+                { key: 'on_trip', label: `${t('onTripBoard')} (${liveOnTripCount})` },
+                { key: 'ended', label: `${t('endedTripsBoard')} (${liveEndedCount})` },
+              ].map((f) => (
+                <TouchableOpacity
+                  key={f.key}
+                  style={[styles.tab, liveTripBoard === f.key && styles.tabOn]}
+                  onPress={() => {
+                    setLiveTripBoard(f.key);
+                    setPage(1);
+                  }}
+                >
+                  <Text style={[styles.tabText, liveTripBoard === f.key && styles.tabTextOn]}>
                     {f.label}
                   </Text>
                 </TouchableOpacity>
@@ -1735,7 +1853,7 @@ export default function AdminDashboardScreen({ navigation, route }) {
                       tracksViewChanges={false}
                     />
                   ))}
-                {liveTrips.map((tr) => (
+                {(liveTripBoard === 'ended' ? recentEnded : liveTrips).map((tr) => (
                   <React.Fragment key={`trip-${tr.id}`}>
                     {Number.isFinite(Number(tr.pickup_lat)) ? (
                       <Marker
@@ -1773,20 +1891,25 @@ export default function AdminDashboardScreen({ navigation, route }) {
                     ) : null}
                     {(() => {
                       const street = Array.isArray(tr.route_coordinates) ? tr.route_coordinates : [];
+                      const planned = Array.isArray(tr.planned_route_coordinates)
+                        ? tr.planned_route_coordinates
+                        : [];
                       const line =
                         street.length > 1
                           ? street
-                          : Number.isFinite(Number(tr.pickup_lat)) &&
-                              Number.isFinite(Number(tr.dropoff_lat))
-                            ? [
-                                { latitude: Number(tr.pickup_lat), longitude: Number(tr.pickup_lng) },
-                                { latitude: Number(tr.dropoff_lat), longitude: Number(tr.dropoff_lng) },
-                              ]
-                            : [];
+                          : planned.length > 1
+                            ? planned
+                            : Number.isFinite(Number(tr.pickup_lat)) &&
+                                Number.isFinite(Number(tr.dropoff_lat))
+                              ? [
+                                  { latitude: Number(tr.pickup_lat), longitude: Number(tr.pickup_lng) },
+                                  { latitude: Number(tr.dropoff_lat), longitude: Number(tr.dropoff_lng) },
+                                ]
+                              : [];
                       return line.length > 1 ? (
                         <Polyline
                           coordinates={line}
-                          strokeColor={Colors.primary}
+                          strokeColor={tr.ended || tr.status === 'completed' ? '#64748B' : Colors.primary}
                           strokeWidth={4}
                         />
                       ) : null;
@@ -1906,8 +2029,22 @@ export default function AdminDashboardScreen({ navigation, route }) {
                   </Text>
                 ) : null}
                 <Text style={styles.meta}>
-                  {r.estimated_price} RWF · {r.pickup_address} → {r.dropoff_address}
+                  {r.estimated_price || r.final_price || 0} RWF · {r.pickup_address} → {r.dropoff_address}
                 </Text>
+                <View style={styles.tripTimeline}>
+                  <Text style={styles.meta}>
+                    {t('bookedAt')}: {formatTripWhen(r.created_at)}
+                  </Text>
+                  <Text style={styles.meta}>
+                    {t('acceptedAt')}: {formatTripWhen(r.accepted_at)}
+                  </Text>
+                  <Text style={styles.meta}>
+                    {t('startedAt')}: {formatTripWhen(r.started_at)}
+                  </Text>
+                  <Text style={styles.meta}>
+                    {t('endedAt')}: {formatTripWhen(r.completed_at)}
+                  </Text>
+                </View>
                 <TouchableOpacity
                   style={[styles.miniBtn, { marginTop: 10, alignSelf: 'flex-start' }]}
                   onPress={() => navigation.navigate('TrackRide', { rideId: r.id })}
@@ -1983,9 +2120,22 @@ export default function AdminDashboardScreen({ navigation, route }) {
               </Text>
               <Text style={styles.meta}>
                 {r.distance_km} km · {r.movement_count || 0} {t('movements')}
-                {r.review_avg ? ` · ★ ${Number(r.review_avg).toFixed(1)}` : ''} ·{' '}
-                {new Date(r.created_at).toLocaleString()}
+                {r.review_avg ? ` · ★ ${Number(r.review_avg).toFixed(1)}` : ''}
               </Text>
+              <View style={styles.tripTimeline}>
+                <Text style={styles.meta}>
+                  {t('bookedAt')}: {formatTripWhen(r.created_at)}
+                </Text>
+                <Text style={styles.meta}>
+                  {t('acceptedAt')}: {formatTripWhen(r.accepted_at)}
+                </Text>
+                <Text style={styles.meta}>
+                  {t('startedAt')}: {formatTripWhen(r.started_at)}
+                </Text>
+                <Text style={styles.meta}>
+                  {t('endedAt')}: {formatTripWhen(r.completed_at)}
+                </Text>
+              </View>
               <View style={styles.actionRow}>
                 <TouchableOpacity style={styles.actionBtnPrimary} onPress={() => setRideDetailId(r.id)}>
                   <Text style={styles.actionTextPrimary}>{t('viewRouteHistory')}</Text>
@@ -2037,34 +2187,37 @@ export default function AdminDashboardScreen({ navigation, route }) {
         {tab === 'Reviews' ? pager(t('reviews')) : null}
 
         {tab === 'Reports' ? (
-          <ReportExportBar
-            path={`/admin/reports/export${
-              [
-                dateFrom ? `from=${encodeURIComponent(dateFrom)}` : '',
-                dateTo ? `to=${encodeURIComponent(dateTo)}` : '',
-                !dateFrom && !dateTo && period !== 'all' ? `period=${encodeURIComponent(period)}` : '',
-              ]
-                .filter(Boolean)
-                .join('&')
-                ? `?${[
-                    dateFrom ? `from=${encodeURIComponent(dateFrom)}` : '',
-                    dateTo ? `to=${encodeURIComponent(dateTo)}` : '',
-                    !dateFrom && !dateTo && period !== 'all' ? `period=${encodeURIComponent(period)}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join('&')}`
-                : ''
-            }`}
-            filename="genda-report"
-            kinds={[
-              { key: 'overview', label: t('reports') },
-              { key: 'trips', label: t('trips') },
-              { key: 'users', label: t('users') },
-              { key: 'riders', label: t('riders') },
-              { key: 'payments', label: t('paymentsTab') },
-              { key: 'sos', label: t('sosInbox') },
-            ]}
-          />
+          <>
+            <Text style={styles.sectionHint}>{t('adminReportsHint')}</Text>
+            <ReportExportBar
+              path={`/admin/reports/export${
+                [
+                  dateFrom ? `from=${encodeURIComponent(dateFrom)}` : '',
+                  dateTo ? `to=${encodeURIComponent(dateTo)}` : '',
+                  !dateFrom && !dateTo && period !== 'all' ? `period=${encodeURIComponent(period)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join('&')
+                  ? `?${[
+                      dateFrom ? `from=${encodeURIComponent(dateFrom)}` : '',
+                      dateTo ? `to=${encodeURIComponent(dateTo)}` : '',
+                      !dateFrom && !dateTo && period !== 'all' ? `period=${encodeURIComponent(period)}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join('&')}`
+                  : ''
+              }`}
+              filename="genda-report"
+              kinds={[
+                { key: 'overview', label: t('reports') },
+                { key: 'trips', label: t('trips') },
+                { key: 'users', label: t('users') },
+                { key: 'riders', label: t('riders') },
+                { key: 'payments', label: t('paymentsTab') },
+                { key: 'sos', label: t('sosInbox') },
+              ]}
+            />
+          </>
         ) : null}
 
         {tab === 'Reports' && stats && (
@@ -2649,7 +2802,14 @@ const styles = StyleSheet.create({
   },
   liveTitle: { fontWeight: '800', fontSize: 16, color: Colors.onSurface },
   liveCount: { color: Colors.muted, fontWeight: '700', fontSize: 12 },
-  liveFilterRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  liveFilterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  tripTimeline: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border,
+    gap: 2,
+  },
   liveBadge: {
     fontSize: 10,
     fontWeight: '800',

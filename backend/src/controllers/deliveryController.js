@@ -44,14 +44,23 @@ async function estimate(req, res) {
       Number(dropoff_lng),
       Number(package_weight_kg) || 1
     );
-    const nearby = await findNearbyRiders(Number(pickup_lat), Number(pickup_lng), 15);
+    // Wide search so packages find a helper quickly across Kigali
+    let nearby = await findNearbyRiders(Number(pickup_lat), Number(pickup_lng), 40);
+    if (!nearby.length) {
+      nearby = await findNearbyRiders(Number(pickup_lat), Number(pickup_lng), 120);
+    }
     return ok(res, {
       price: {
         distanceKm: price.distanceKm,
         estimatedPrice: price.estimatedPrice,
+        etaSeconds: price.etaSeconds,
+        etaMinutes: price.etaMinutes,
+        weightKg: price.weightKg,
         currency: price.currency || 'RWF',
+        fare_to_pay_rider: price.fare_to_pay_rider || price.estimatedPrice,
       },
       nearby_riders: nearby,
+      riders: nearby,
       route_coordinates: price.route_coordinates || [],
     });
   } catch (err) {

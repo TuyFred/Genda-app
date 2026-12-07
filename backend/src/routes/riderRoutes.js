@@ -6,7 +6,8 @@ const riders = require('../controllers/riderController');
 
 const router = express.Router();
 
-router.get('/nearby', riders.nearby);
+/** Nearby motors require login — no anonymous live GPS harvest */
+router.get('/nearby', authenticate, riders.nearby);
 router.post('/online', authenticate, authorize('rider'), riders.setOnline);
 router.post(
   '/location',

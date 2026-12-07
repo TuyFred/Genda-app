@@ -113,12 +113,12 @@ export default function ProfileScreen({ navigation }) {
     try {
       const { data } = await uploadApi.avatar(pendingPhoto);
       if (data?.data?.user) setUser(data.data.user);
-      else await refreshMe?.();
+      await refreshMe?.();
       setPendingPhoto(null);
       setAvatarBroken(false);
       Alert.alert(t('success'), t('uploadSuccess'));
     } catch (err) {
-      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+      Alert.alert(t('error'), localizedError(t, err?.response?.data?.message || err.message));
     } finally {
       setUploading(false);
     }

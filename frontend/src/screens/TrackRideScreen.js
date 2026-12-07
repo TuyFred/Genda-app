@@ -28,11 +28,10 @@ import { useToast } from '../context/ToastContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { useRideEvent } from '../context/RideEventContext';
-import { rideStatusLabel, rideStatusColor } from '../utils/rideStatus';
 import { ensurePhoneGps, watchPhoneGps, regionFromCoords } from '../utils/gps';
 import { openGoogleMapsRoute } from '../utils/navigation';
-import RideContactCard from '../components/RideContactCard';
 import TripRoutePopup from '../components/TripRoutePopup';
+import TripStatusStepper from '../components/TripStatusStepper';
 import { haversineKm } from '../utils/fare';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWebLayout } from '../hooks/useWebLayout';
@@ -127,6 +126,10 @@ export default function TrackRideScreen({ route, navigation }) {
   const [choosingAnother, setChoosingAnother] = useState(false);
   const [showAcceptedHero, setShowAcceptedHero] = useState(true);
   const [followRider, setFollowRider] = useState(!viewOnly);
+  const [gpsReady, setGpsReady] = useState(false);
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const locWatchRef = useRef(null);
+  const startLiveGpsRef = useRef(null);
   const arrivedPrompted = useRef(false);
   const destReachedAlerted = useRef(false);
   const pickupReachedAlerted = useRef(false);
@@ -177,7 +180,7 @@ export default function TrackRideScreen({ route, navigation }) {
         dropoff_lng: Number(r.dropoff_lng),
         exclude_rider_ids: parseExcluded(r),
       });
-      setNearbyRiders(data.data?.nearby_riders || []);
+      setNearbyRiders(data.data?.riders || data.data?.nearby_riders || []);
     } catch {
       setNearbyRiders([]);
     }
@@ -191,6 +194,16 @@ export default function TrackRideScreen({ route, navigation }) {
       rideRef.current = r;
       if (r.rider_name) lastOfferedRiderName.current = r.rider_name;
       if (r.rider_id) expireTriggered.current = false;
+
+      if (
+        !viewOnly &&
+        ['cancelled', 'completed'].includes(r.status) &&
+        locWatchRef.current
+      ) {
+        locWatchRef.current.remove?.();
+        locWatchRef.current = null;
+        setGpsReady(false);
+      }
 
       // After 10 min timeout (or decline), server clears rider_id — show choose-another screen
       if (r.status === 'requested' && !r.rider_id) {
@@ -275,16 +288,48 @@ export default function TrackRideScreen({ route, navigation }) {
     };
     const onRideUpdated = (updated) => {
       if (String(updated.id) === String(rideId)) {
-        if (updated.offer_event === 'declined') {
+        if (updated.offer_event === 'rematching' || updated.offer_status === 'rematching') {
+          setOfferNotice({
+            type: 'rematching',
+            name: updated.previous_rider_name || updated.offer_rider_name,
+          });
+          setChoosingAnother(false);
+        } else if (updated.offer_event === 'declined') {
           setOfferNotice({ type: 'declined', name: updated.offer_rider_name });
           setChoosingAnother(false);
         } else if (updated.offer_event === 'expired') {
           setOfferNotice({ type: 'expired', name: updated.offer_rider_name });
           setChoosingAnother(false);
+        } else if (updated.offer_event === 'offered' && updated.rider_id) {
+          setOfferNotice(null);
         }
         if (updated.status === 'accepted') {
           setShowAcceptedHero(true);
           setOfferNotice(null);
+        }
+        if (updated.status === 'no_rider') {
+          setOfferNotice(null);
+        }
+        if (updated.status === 'cancelled') {
+          if (locWatchRef.current) {
+            locWatchRef.current.remove?.();
+            locWatchRef.current = null;
+          }
+          setGpsReady(false);
+          showToast(t('tripCancelledByPassengerTitle') || t('cancelled') || 'Trip cancelled', 'info');
+          load().then(() => {
+            setTimeout(() => {
+              navigation.navigate('Main', { screen: 'History' });
+            }, 900);
+          });
+          return;
+        }
+        if (['completed', 'no_rider'].includes(updated.status)) {
+          if (locWatchRef.current) {
+            locWatchRef.current.remove?.();
+            locWatchRef.current = null;
+          }
+          setGpsReady(false);
         }
         load();
       }
@@ -311,15 +356,28 @@ export default function TrackRideScreen({ route, navigation }) {
     socket.on('ride:offer_declined', onOfferDeclined);
     socket.on('ride:offer_expired', onOfferExpired);
     const interval = setInterval(load, 2500);
-    let locWatch = null;
-    (async () => {
+    const startLiveGps = async () => {
       const gate = await ensurePhoneGps();
-      if (!gate.ok) return;
-      locWatch = await watchPhoneGps(
+      if (!gate.ok) {
+        setGpsReady(false);
+        return false;
+      }
+      if (locWatchRef.current) {
+        locWatchRef.current.remove?.();
+        locWatchRef.current = null;
+      }
+      locWatchRef.current = await watchPhoneGps(
         (coords) => {
           setMyLoc(coords);
+          setGpsReady(true);
           const sock = getSocket();
           const current = rideRef.current;
+          const tripLive = ['requested', 'accepted', 'rider_arrived', 'in_progress'].includes(
+            current?.status
+          );
+          // Stop sharing when trip ends / cancels (GPS stays local for map only)
+          if (!tripLive) return;
+
           const asTripRider =
             current &&
             rider?.id &&
@@ -337,7 +395,7 @@ export default function TrackRideScreen({ route, navigation }) {
                 lng: coords.longitude,
               });
             }
-          } else if (asTripPassenger || (!current && user?.role === 'passenger')) {
+          } else if (asTripPassenger) {
             setPassengerLoc(coords);
             rideApi.ping(rideId, { lat: coords.latitude, lng: coords.longitude }).catch(() => {});
             if (sock.connected) {
@@ -354,7 +412,10 @@ export default function TrackRideScreen({ route, navigation }) {
           distanceInterval: 5,
         }
       );
-    })();
+      return true;
+    };
+    startLiveGpsRef.current = startLiveGps;
+    startLiveGps();
     return () => {
       socket.off('ride:location', onRideLocation);
       socket.off('rider:location', onRiderLocation);
@@ -363,9 +424,49 @@ export default function TrackRideScreen({ route, navigation }) {
       socket.off('ride:offer_declined', onOfferDeclined);
       socket.off('ride:offer_expired', onOfferExpired);
       clearInterval(interval);
-      if (locWatch) locWatch.remove();
+      startLiveGpsRef.current = null;
+      if (locWatchRef.current) {
+        locWatchRef.current.remove?.();
+        locWatchRef.current = null;
+      }
     };
   }, [rideId, user?.id, user?.role, rider?.id]);
+
+  // Tear down trip GPS sharing when the ride is no longer live
+  useEffect(() => {
+    if (isActive || viewOnly) return undefined;
+    if (locWatchRef.current) {
+      locWatchRef.current.remove?.();
+      locWatchRef.current = null;
+    }
+    setGpsReady(false);
+    return undefined;
+  }, [isActive, viewOnly, ride?.status]);
+
+  const enableLiveGpsAndRecenter = async () => {
+    setGpsBusy(true);
+    try {
+      const ok = startLiveGpsRef.current
+        ? await startLiveGpsRef.current()
+        : (await ensurePhoneGps()).ok;
+      if (!ok) {
+        Alert.alert(t('allowGpsTitle'), t('gpsDeniedBody'), [
+          { text: t('openGpsSettings'), onPress: () => Linking.openSettings?.().catch(() => {}) },
+          { text: t('enableGpsCta'), onPress: () => enableLiveGpsAndRecenter() },
+          { text: 'OK', style: 'cancel' },
+        ]);
+        return;
+      }
+      setFollowRider(true);
+      const here = myLoc || riderLoc || passengerLoc;
+      const region = regionFromCoords(here, STREET_DELTA * 0.85);
+      if (region && mapRef.current?.animateToRegion) {
+        mapRef.current.animateToRegion(region, 500);
+      }
+    } finally {
+      setGpsBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!ride?.offer_expires_at || ride.status !== 'requested' || !ride.rider_id) {
@@ -499,6 +600,52 @@ export default function TrackRideScreen({ route, navigation }) {
 
   const canEndTrip = ride?.status === 'in_progress' && nearDest;
 
+  const updateRideStatus = async (nextStatus, busyKey) => {
+    if (statusLock.current || !rideId) return;
+    statusLock.current = true;
+    setStatusBusy(busyKey);
+    try {
+      await rideApi.updateStatus(rideId, nextStatus);
+      await load();
+      showToast(
+        nextStatus === 'rider_arrived'
+          ? t('arrivedPickupToast')
+          : nextStatus === 'in_progress'
+            ? t('startTrip')
+            : t('tripCompleted'),
+        'success'
+      );
+    } catch (err) {
+      const msg = localizedError(t, err?.response?.data?.message || err.message);
+      Alert.alert(t('error'), msg || t('error'));
+    } finally {
+      statusLock.current = false;
+      setStatusBusy(null);
+    }
+  };
+
+  const markArrived = () => updateRideStatus('rider_arrived', 'arrive');
+  const startTrip = async () => {
+    if (statusLock.current || !rideId) return;
+    if (!['accepted', 'rider_arrived'].includes(ride?.status)) return;
+    statusLock.current = true;
+    setStatusBusy('start');
+    try {
+      if (ride.status === 'accepted') {
+        await rideApi.updateStatus(rideId, 'rider_arrived');
+      }
+      await rideApi.updateStatus(rideId, 'in_progress');
+      await load();
+      showToast(t('startTrip'), 'success');
+    } catch (err) {
+      const msg = localizedError(t, err?.response?.data?.message || err.message);
+      Alert.alert(t('error'), msg || t('error'));
+    } finally {
+      statusLock.current = false;
+      setStatusBusy(null);
+    }
+  };
+
   const endTrip = async () => {
     if (statusLock.current) return;
     if (ride?.status !== 'in_progress') {
@@ -563,6 +710,11 @@ export default function TrackRideScreen({ route, navigation }) {
     setStatusBusy('cancel');
     try {
       await rideApi.updateStatus(rideId, 'cancelled');
+      if (locWatchRef.current) {
+        locWatchRef.current.remove?.();
+        locWatchRef.current = null;
+      }
+      setGpsReady(false);
       navigation.navigate('Main', { screen: 'History' });
     } catch (err) {
       Alert.alert(t('error'), localizedError(t, err?.response?.data?.message || err.message));
@@ -623,7 +775,7 @@ export default function TrackRideScreen({ route, navigation }) {
     historyFitted.current = key;
     const tmr = setTimeout(() => {
       mapRef.current?.fitToCoordinates(routeCoords, {
-        edgePadding: { top: 100, right: 48, bottom: 260, left: 48 },
+        edgePadding: { top: 120, right: 44, bottom: 320, left: 44 },
         animated: true,
       });
     }, 350);
@@ -675,7 +827,7 @@ export default function TrackRideScreen({ route, navigation }) {
     );
     if (points.length > 1 && mapRef.current.fitToCoordinates) {
       mapRef.current.fitToCoordinates(points, {
-        edgePadding: { top: 100, right: 48, bottom: 300, left: 48 },
+        edgePadding: { top: 120, right: 44, bottom: 340, left: 44 },
         animated: true,
       });
     }
@@ -881,35 +1033,107 @@ export default function TrackRideScreen({ route, navigation }) {
   return (
     <View style={styles.container}>
       <View style={[styles.trackTopBar, { top: insets.top + 8 }]} pointerEvents="box-none">
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => {
-            if (choosingAnother && previewRider) {
-              setPreviewRider(null);
-              return;
-            }
-            if (navigation.canGoBack?.()) navigation.goBack();
-            else navigation.navigate('Main', { screen: 'Home' });
-          }}
-          activeOpacity={0.85}
-        >
-          <FontAwesome5 name="arrow-left" size={13} color={Colors.primary} />
-          <Text style={styles.backText}>
-            {choosingAnother ? t('chooseAnotherRider') : t('backHome')}
-          </Text>
-        </TouchableOpacity>
-        {!isRider && ['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
-          <View style={styles.liveBadge}>
-            <View style={styles.liveDot} />
-            <Text style={styles.liveBadgeText}>{t('liveTracking')}</Text>
+        {isRider ? (
+          <View style={[styles.riderStatusCard, elevation(2)]}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={styles.riderStatusTitle}>
+                {ride.status === 'completed'
+                  ? t('tripCompleted')
+                  : ride.status === 'in_progress'
+                    ? t('driveToDestination')
+                    : t('goToPickup')}
+              </Text>
+              <Text style={styles.riderStatusSub} numberOfLines={1}>
+                {ride.status === 'completed'
+                  ? t('readyForNextRequest')
+                  : liveEta != null
+                    ? ride.status === 'in_progress'
+                      ? t('minutesRemainingShort', {
+                          n: Math.max(1, Math.round(liveEta / 60)),
+                        })
+                      : t('minutesAwayShort', {
+                          n: Math.max(1, Math.round(liveEta / 60)),
+                        })
+                    : headingText}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.liveBadge,
+                ride.status === 'completed' && styles.doneBadge,
+              ]}
+            >
+              {ride.status !== 'completed' ? <View style={styles.liveDot} /> : null}
+              <Text style={styles.liveBadgeText}>
+                {ride.status === 'completed' ? 'Done' : 'LIVE'}
+              </Text>
+            </View>
           </View>
-        ) : null}
+        ) : (
+          <>
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => {
+                if (choosingAnother && previewRider) {
+                  setPreviewRider(null);
+                  return;
+                }
+                if (navigation.canGoBack?.()) navigation.goBack();
+                else navigation.navigate('Main', { screen: 'Home' });
+              }}
+              activeOpacity={0.85}
+            >
+              <FontAwesome5 name="arrow-left" size={13} color={Colors.primary} />
+              <Text style={styles.backText}>
+                {choosingAnother ? t('chooseAnotherRider') : t('backHome')}
+              </Text>
+            </TouchableOpacity>
+            <View
+              style={[
+                styles.liveBadge,
+                ride.status === 'completed' && styles.doneBadge,
+                ride.status === 'requested' && styles.findBadge,
+              ]}
+            >
+              {ride.status !== 'completed' && ride.status !== 'requested' ? (
+                <View style={styles.liveDot} />
+              ) : null}
+              <Text style={styles.liveBadgeText}>
+                {ride.status === 'completed'
+                  ? 'Done'
+                  : ride.status === 'requested'
+                    ? '…'
+                    : 'LIVE'}
+              </Text>
+            </View>
+          </>
+        )}
       </View>
+      {!gpsReady ? (
+        <TouchableOpacity
+          style={[styles.gpsEnableBanner, { top: insets.top + 56 }]}
+          onPress={enableLiveGpsAndRecenter}
+          activeOpacity={0.88}
+          disabled={gpsBusy}
+        >
+          {gpsBusy ? (
+            <ActivityIndicator color="#fff" size="small" />
+          ) : (
+            <FontAwesome5 name="location-arrow" size={12} color="#fff" />
+          )}
+          <Text style={styles.gpsEnableBannerText}>
+            {gpsBusy ? t('waitingGps') : t('enableGpsBanner')}
+          </Text>
+          {!gpsBusy ? <Text style={styles.gpsEnableCta}>{t('enableGpsCta')}</Text> : null}
+        </TouchableOpacity>
+      ) : null}
+      <View style={styles.mapPane}>
       <MapView
         ref={mapRef}
-        style={StyleSheet.absoluteFill}
+        style={styles.mapFill}
         initialRegion={{ ...pickup, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }}
-        showsUserLocation
+        showsUserLocation={gpsReady}
+        followsUserLocation={gpsReady && followRider && !isRider}
         onPanDrag={() => {
           if (followRider) setFollowRider(false);
         }}
@@ -986,17 +1210,29 @@ export default function TrackRideScreen({ route, navigation }) {
         {line.length > 1 ? (
           <>
             <Polyline coordinates={line} strokeColor="#ffffff" strokeWidth={12} />
-            <Polyline coordinates={line} strokeColor={routeColor} strokeWidth={7} />
+            <Polyline
+              coordinates={line}
+              strokeColor={MapColors.route || routeColor}
+              strokeWidth={7}
+            />
           </>
         ) : null}
       </MapView>
+      </View>
 
-      <View style={[styles.mapChrome, { top: insets.top + 56, pointerEvents: 'box-none' }]}>
-        <View style={styles.phaseChip}>
-          <Text style={styles.phaseChipText}>
-            {headingToPickup ? t('phaseToPassenger') : t('phaseToDestination')}
-          </Text>
-        </View>
+      <View
+        style={[
+          styles.mapChrome,
+          { top: insets.top + (isRider ? 78 : 56), pointerEvents: 'box-none' },
+        ]}
+      >
+        {!isRider ? (
+          <View style={styles.phaseChip}>
+            <Text style={styles.phaseChipText}>
+              {headingToPickup ? t('phaseToPassenger') : t('phaseToDestination')}
+            </Text>
+          </View>
+        ) : null}
         {!isRider && liveEta != null && ['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
           <View style={styles.etaLiveChip}>
             <FontAwesome5 name="clock" size={11} color="#fff" />
@@ -1006,13 +1242,15 @@ export default function TrackRideScreen({ route, navigation }) {
             </Text>
           </View>
         ) : null}
-        <TripRoutePopup
-          t={t}
-          fromPlace={parsePlace(ride.pickup_place, ride.pickup_address)}
-          toPlace={parsePlace(ride.dropoff_place, ride.dropoff_address)}
-          live={isActive}
-          arrived={arrivedYes === true || (arrivedYes == null && (nearDest || ride.status === 'completed'))}
-        />
+        {!isRider ? (
+          <TripRoutePopup
+            t={t}
+            fromPlace={parsePlace(ride.pickup_place, ride.pickup_address)}
+            toPlace={parsePlace(ride.dropoff_place, ride.dropoff_address)}
+            live={isActive}
+            arrived={arrivedYes === true || (arrivedYes == null && (nearDest || ride.status === 'completed'))}
+          />
+        ) : null}
         {selectedPoi ? (
           <View style={{ marginTop: 8 }}>
             <PlaceDetailsCard place={selectedPoi} t={t} onClose={() => setSelectedPoi(null)} />
@@ -1061,19 +1299,24 @@ export default function TrackRideScreen({ route, navigation }) {
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.trackFab}
-            onPress={() => {
-              setFollowRider(true);
-              const here = riderLoc || myLoc;
-              const region = regionFromCoords(here, STREET_DELTA * 0.85);
-              if (region && mapRef.current?.animateToRegion) {
-                mapRef.current.animateToRegion(region, 500);
-              }
-            }}
+            style={[styles.trackFab, !gpsReady && styles.trackFabNeed]}
+            onPress={enableLiveGpsAndRecenter}
             activeOpacity={0.9}
+            disabled={gpsBusy}
+            accessibilityLabel={gpsReady ? t('trackingMyGps') : t('enableGpsCta')}
           >
-            <FontAwesome5 name="crosshairs" size={14} color={Colors.primary} />
-            <Text style={styles.trackFabText}>{t('recenterMap')}</Text>
+            {gpsBusy ? (
+              <ActivityIndicator color={gpsReady ? Colors.primary : '#fff'} size="small" />
+            ) : (
+              <FontAwesome5
+                name="crosshairs"
+                size={14}
+                color={gpsReady ? Colors.primary : '#fff'}
+              />
+            )}
+            <Text style={[styles.trackFabText, !gpsReady && styles.trackFabTextOn]}>
+              {gpsReady ? t('recenterMap') : t('enableGpsCta')}
+            </Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -1086,41 +1329,147 @@ export default function TrackRideScreen({ route, navigation }) {
         {isDesktop ? (
           <Text style={styles.deskTrackLabel}>{t('liveTracking')}</Text>
         ) : null}
-        {headingText ? <Text style={styles.heading}>{headingText}</Text> : null}
-        <View style={styles.statusPill}>
-          <Text style={[styles.status, { color: rideStatusColor(ride.status) }]}>
-            {rideStatusLabel(ride.status, t)}
-          </Text>
-        </View>
-        <Text style={styles.fareLabel}>
-          {isRider ? t('youReceive') : t('fareToPayRider')}
-        </Text>
-        <Text style={styles.price}>{fare} RWF</Text>
-        <Text style={styles.note}>{isRider ? t('passengerPaysThis') : t('payDirectNote')}</Text>
 
-        {!isRider && ['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
-          <Text style={styles.trackHint}>{t('trackRiderLiveHint')}</Text>
+        {!isRider ? (
+          <Text style={styles.heading}>
+            {ride.status === 'requested'
+              ? t('findingYourRider')
+              : ride.status === 'completed'
+                ? t('tripCompletedTitle')
+                : ride.status === 'in_progress'
+                  ? t('tripInProgressTitle')
+                  : t('riderIsComing', {
+                      name: (ride.rider_name || t('rider')).split(' ')[0],
+                    })}
+          </Text>
         ) : null}
 
-        <Text style={styles.metaLine}>
-          {liveKm != null ? liveKm : ride.distance_km} km · ~
-          {Math.round((liveEta || ride.eta_seconds || 0) / 60)} {t('minRemaining')}
-        </Text>
-        {!isRider && (ride.rider_name || ride.rider_phone || ride.plate_number) ? (
-          <RideContactCard
+        {!isRider ? (
+          <View style={styles.passengerTripCard}>
+            <View style={styles.passengerTripRow}>
+              <View style={[styles.passengerDot, { backgroundColor: MapColors.pickup }]} />
+              <Text style={styles.passengerTripText} numberOfLines={1}>
+                {ride.pickup_address || t('pickup')}
+              </Text>
+            </View>
+            <View style={styles.passengerTripRow}>
+              <View style={[styles.passengerDot, { backgroundColor: MapColors.dropoff }]} />
+              <Text style={styles.passengerTripText} numberOfLines={1}>
+                {ride.dropoff_address || t('destination')}
+              </Text>
+            </View>
+            <Text style={styles.price}>
+              {fare} RWF{' '}
+              <Text style={styles.fareSoft}>
+                {ride.status === 'completed' ? '' : t('estimatedFareParen')}
+              </Text>
+            </Text>
+          </View>
+        ) : null}
+
+        {!isRider ? (
+          <Text style={styles.metaLine}>
+            {liveKm != null ? liveKm : ride.distance_km} km · ~
+            {Math.round((liveEta || ride.eta_seconds || 0) / 60)} {t('minRemaining')}
+          </Text>
+        ) : null}
+
+        {!isRider &&
+        (ride.rider_name || ride.rider_phone || ride.plate_number) &&
+        ['accepted', 'rider_arrived', 'in_progress', 'completed'].includes(ride.status) ? (
+          <View style={styles.riderMockCard}>
+            <View style={styles.riderMockAvatar}>
+              <Text style={styles.riderMockInitials}>
+                {String(ride.rider_name || 'R')
+                  .split(' ')
+                  .map((p) => p[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase()}
+              </Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.riderMockName}>{ride.rider_name || t('rider')}</Text>
+              <Text style={styles.riderMockMeta}>
+                {t('verifiedPlate', { plate: ride.plate_number || '—' })}
+              </Text>
+            </View>
+            {ride.rider_phone ? (
+              <TouchableOpacity
+                style={styles.riderCallFab}
+                onPress={() =>
+                  Linking.openURL(`tel:${String(ride.rider_phone).replace(/\s/g, '')}`)
+                }
+              >
+                <FontAwesome5 name="phone" size={14} color="#fff" solid />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
+        {isRider && (ride.passenger_name || ride.passenger_phone) ? (
+          <View style={styles.riderMockCard}>
+            <View style={[styles.riderMockAvatar, { backgroundColor: Colors.primary }]}>
+              <Text style={[styles.riderMockInitials, { color: '#fff' }]}>
+                {String(ride.passenger_name || 'P')
+                  .trim()
+                  .charAt(0)
+                  .toUpperCase() || 'P'}
+              </Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.riderMockName}>{ride.passenger_name || t('passenger')}</Text>
+              {ride.passenger_phone ? (
+                <Text style={styles.riderMockMeta}>{ride.passenger_phone}</Text>
+              ) : null}
+            </View>
+            {ride.passenger_phone ? (
+              <TouchableOpacity
+                style={styles.riderCallFab}
+                onPress={() =>
+                  Linking.openURL(`tel:${String(ride.passenger_phone).replace(/\s/g, '')}`)
+                }
+              >
+                <FontAwesome5 name="phone" size={14} color="#fff" solid />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
+        {isRider ? (
+          <View style={styles.passengerTripCard}>
+            <View style={styles.passengerTripRow}>
+              <View style={[styles.passengerDot, { backgroundColor: MapColors.pickup }]} />
+              <Text style={styles.passengerTripText} numberOfLines={1}>
+                {ride.pickup_address || t('pickup')}
+              </Text>
+            </View>
+            <View style={styles.passengerTripRow}>
+              <View style={[styles.passengerDot, { backgroundColor: MapColors.dropoff }]} />
+              <Text style={styles.passengerTripText} numberOfLines={1}>
+                {ride.dropoff_address || t('destination')}
+              </Text>
+            </View>
+            <Text style={styles.price}>
+              {fare} RWF{' '}
+              <Text style={styles.fareSoft}>{t('youReceive')}</Text>
+            </Text>
+          </View>
+        ) : null}
+
+        {['accepted', 'rider_arrived', 'in_progress', 'completed'].includes(ride.status) ? (
+          <TripStatusStepper
             t={t}
-            title={t('whoWillCarryYou')}
-            name={ride.rider_name}
-            phone={ride.rider_phone}
-            plate={ride.plate_number}
-            motoType={ride.moto_type}
-            brand={ride.brand}
-            model={ride.model}
-            color={ride.color}
-            rating={ride.rating_avg}
-            callLabel={t('callRider')}
+            step={
+              ride.status === 'completed'
+                ? 2
+                : ride.status === 'in_progress'
+                  ? 1
+                  : 0
+            }
           />
         ) : null}
+
         {!isRider && !ride.rider_name && !ride.rider_phone && !ride.plate_number ? (
           <Text style={styles.meta}>
             {ride.status === 'no_rider'
@@ -1148,17 +1497,21 @@ export default function TrackRideScreen({ route, navigation }) {
           </Text>
         ) : null}
 
-        {!isRider && offerNotice && ride.status === 'requested' && !ride.rider_id ? (
+        {!isRider && offerNotice && ride.status === 'requested' ? (
           <View style={styles.noticeBox}>
             <Text style={styles.noticeTitle}>
-              {offerNotice.type === 'declined'
-                ? t('riderDeclinedRequest', { name: offerNotice.name || t('rider') })
-                : t('riderDidNotRespondTitle')}
+              {offerNotice.type === 'rematching'
+                ? t('searchingAnotherRiderTitle')
+                : offerNotice.type === 'declined'
+                  ? t('riderDeclinedRequest', { name: offerNotice.name || t('rider') })
+                  : t('riderDidNotRespondTitle')}
             </Text>
             <Text style={styles.noticeBody}>
-              {offerNotice.type === 'declined'
-                ? t('riderDeclinedBody')
-                : t('riderDidNotRespondBody', { name: offerNotice.name || t('rider') })}
+              {offerNotice.type === 'rematching'
+                ? t('searchingAnotherRiderBody', { name: offerNotice.name || t('rider') })
+                : offerNotice.type === 'declined'
+                  ? t('riderDeclinedBody')
+                  : t('riderDidNotRespondBody', { name: offerNotice.name || t('rider') })}
             </Text>
           </View>
         ) : null}
@@ -1210,16 +1563,6 @@ export default function TrackRideScreen({ route, navigation }) {
             </TouchableOpacity>
           </View>
         ) : null}
-        {isRider && (ride.passenger_name || ride.passenger_phone) ? (
-          <RideContactCard
-            t={t}
-            title={t('passengerWhoRequested')}
-            name={ride.passenger_name}
-            phone={ride.passenger_phone}
-            callLabel={t('callPassenger')}
-          />
-        ) : null}
-
         {isActive && (mover || pickup) && nextStop && (
           <TouchableOpacity
             style={styles.nav}
@@ -1243,56 +1586,179 @@ export default function TrackRideScreen({ route, navigation }) {
           </TouchableOpacity>
         )}
 
-        {isActive && (
+        {isActive && !isRider ? (
           <TouchableOpacity style={[styles.nav, { backgroundColor: Colors.primary }]} onPress={centerOnMyGps}>
             <Text style={styles.navText}>{t('myGps')}</Text>
           </TouchableOpacity>
-        )}
+        ) : null}
 
-        {isActive && (
-          <TouchableOpacity style={styles.sos} onPress={onSos}>
-            <Text style={styles.sosText}>🚨 {t('sos')}</Text>
-          </TouchableOpacity>
-        )}
+        {!isRider &&
+        ['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
+          <View style={styles.passengerActions}>
+            {ride.rider_phone ? (
+              <TouchableOpacity
+                style={styles.callRiderBtn}
+                onPress={() =>
+                  Linking.openURL(`tel:${String(ride.rider_phone).replace(/\s/g, '')}`)
+                }
+              >
+                <Text style={styles.callRiderBtnText}>{t('callRider')}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {ride.rider_phone ? (
+              <TouchableOpacity
+                style={[styles.callRiderBtn, { backgroundColor: '#25D366' }]}
+                onPress={() => {
+                  const digits = String(ride.rider_phone).replace(/\D/g, '');
+                  const wa = digits.startsWith('0') ? `250${digits.slice(1)}` : digits;
+                  Linking.openURL(`https://wa.me/${wa}`).catch(() =>
+                    Alert.alert(t('error'), t('couldNotOpenWhatsApp', { phone: ride.rider_phone }))
+                  );
+                }}
+              >
+                <Text style={styles.callRiderBtnText}>{t('whatsapp')}</Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity style={styles.sosOutline} onPress={onSos}>
+              <Text style={styles.sosOutlineText}>{t('sosSupport')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
-        {user?.role !== 'rider' && isActive && ride.status === 'requested' && (
+        {isRider &&
+        ['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) &&
+        ride.passenger_phone ? (
+          <View style={styles.passengerActions}>
+            <TouchableOpacity
+              style={styles.callRiderBtn}
+              onPress={() =>
+                Linking.openURL(`tel:${String(ride.passenger_phone).replace(/\s/g, '')}`)
+              }
+            >
+              <Text style={styles.callRiderBtnText}>{t('callPassenger')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.callRiderBtn, { backgroundColor: '#25D366' }]}
+              onPress={() => {
+                const digits = String(ride.passenger_phone).replace(/\D/g, '');
+                const wa = digits.startsWith('0') ? `250${digits.slice(1)}` : digits;
+                Linking.openURL(`https://wa.me/${wa}`).catch(() =>
+                  Alert.alert(t('error'), t('couldNotOpenWhatsApp', { phone: ride.passenger_phone }))
+                );
+              }}
+            >
+              <Text style={styles.callRiderBtnText}>{t('whatsapp')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {user?.role !== 'rider' && isActive && ride.status === 'requested' ? (
           <TouchableOpacity
-            style={styles.cancel}
+            style={styles.cancelRequestBtn}
             onPress={cancelTrip}
             disabled={!!statusBusy}
           >
             {statusBusy === 'cancel' ? (
               <ActivityIndicator color={Colors.danger || '#DC2626'} />
             ) : (
-              <Text style={styles.cancelText}>{t('cancelRequest')}</Text>
+              <Text style={styles.cancelRequestBtnText}>{t('cancelRequest')}</Text>
             )}
           </TouchableOpacity>
-        )}
+        ) : null}
 
-        {isActive && ride.status === 'in_progress' ? (
-          <>
+        {isRider && ride.status === 'accepted' ? (
+          <View style={styles.riderActionStack}>
             <TouchableOpacity
-              style={[styles.btn, (!canEndTrip || statusBusy) && styles.btnDisabled]}
+              style={[
+                styles.btn,
+                nearPickup ? null : styles.btnMuted,
+                (!nearPickup || statusBusy) && styles.btnDisabled,
+              ]}
+              onPress={markArrived}
+              disabled={!nearPickup || !!statusBusy}
+            >
+              {statusBusy === 'arrive' ? (
+                <ActivityIndicator color={nearPickup ? '#fff' : Colors.onSurface} />
+              ) : (
+                <Text style={[styles.btnText, !nearPickup && styles.btnMutedText]}>
+                  {t('arrived')}
+                </Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.btn, styles.btnMuted, styles.btnDisabled]} disabled>
+              <Text style={[styles.btnText, styles.btnMutedText]}>{t('startTrip')}</Text>
+            </TouchableOpacity>
+            {!nearPickup ? (
+              <Text style={styles.endHint}>{t('goToPickup')}</Text>
+            ) : null}
+            <TouchableOpacity style={styles.sosOutline} onPress={onSos}>
+              <Text style={styles.sosOutlineText}>🚨 {t('sos')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {isRider && ride.status === 'rider_arrived' ? (
+          <View style={styles.riderActionStack}>
+            <TouchableOpacity
+              style={[styles.btn, statusBusy && styles.btnDisabled]}
+              onPress={startTrip}
+              disabled={!!statusBusy}
+            >
+              {statusBusy === 'start' ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.btnText}>{t('startTrip')}</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.sosOutline} onPress={onSos}>
+              <Text style={styles.sosOutlineText}>🚨 {t('sos')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {isRider && ride.status === 'in_progress' ? (
+          <View style={styles.riderActionStack}>
+            <TouchableOpacity
+              style={[
+                styles.btn,
+                canEndTrip ? null : styles.btnMuted,
+                (!canEndTrip || statusBusy) && styles.btnDisabled,
+              ]}
               onPress={endTrip}
               disabled={!canEndTrip || !!statusBusy}
             >
               {statusBusy === 'end' ? (
-                <ActivityIndicator color="#fff" />
+                <ActivityIndicator color={canEndTrip ? '#fff' : Colors.onSurface} />
               ) : (
-                <Text style={styles.btnText}>{t('endTrip')}</Text>
+                <Text style={[styles.btnText, !canEndTrip && styles.btnMutedText]}>
+                  {t('endTrip')}
+                </Text>
               )}
             </TouchableOpacity>
             {!canEndTrip ? (
               <Text style={styles.endHint}>{t('endTripNearDestHint')}</Text>
             ) : null}
-          </>
+            <TouchableOpacity style={styles.sosOutline} onPress={onSos}>
+              <Text style={styles.sosOutlineText}>🚨 {t('sos')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {isRider && ride.status === 'completed' ? (
+          <TouchableOpacity
+            style={styles.btn}
+            onPress={() => {
+              if (navigation.canGoBack?.()) navigation.goBack();
+              else navigation.navigate('Main', { screen: 'Home' });
+            }}
+          >
+            <Text style={styles.btnText}>{t('backToDuty')}</Text>
+          </TouchableOpacity>
         ) : null}
 
         {ride.status === 'completed' && !rated && !isRider ? (
           <View style={styles.rateBox}>
             <Text style={styles.rateTitle}>{t('rateYourRider')}</Text>
-            <Text style={styles.rateHint}>{t('reviewAfterComplete')}</Text>
-            <Text style={styles.ratePriority}>{t('ratePriorityHint')}</Text>
             <View style={styles.stars}>
               {[1, 2, 3, 4, 5].map((s) => (
                 <TouchableOpacity key={s} onPress={() => setScore(s)}>
@@ -1308,6 +1774,16 @@ export default function TrackRideScreen({ route, navigation }) {
             />
             <TouchableOpacity style={styles.btn} onPress={submitRating}>
               <Text style={styles.btnText}>{t('submitRating')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.skipBtn}
+              onPress={() => {
+                setRated(true);
+                if (navigation.canGoBack?.()) navigation.goBack();
+                else navigation.navigate('Main', { screen: 'Home' });
+              }}
+            >
+              <Text style={styles.skipBtnText}>{t('skipForNow')}</Text>
             </TouchableOpacity>
           </View>
         ) : null}
@@ -1343,7 +1819,17 @@ export default function TrackRideScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
+  container: { flex: 1, backgroundColor: '#D6E4F5' },
+  mapPane: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#D6E4F5',
+    overflow: 'hidden',
+  },
+  mapFill: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
   mapChrome: {
     position: 'absolute',
     left: 12,
@@ -1595,6 +2081,115 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  riderStatusCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  riderStatusTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: Colors.onSurface,
+  },
+  riderStatusSub: {
+    marginTop: 2,
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.muted,
+  },
+  riderActionStack: { marginTop: 8, gap: 8 },
+  btnMuted: {
+    backgroundColor: '#E5E7EB',
+  },
+  btnMutedText: { color: Colors.onSurface },
+  passengerTripCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    gap: 8,
+    marginBottom: 8,
+  },
+  passengerTripRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  passengerDot: { width: 9, height: 9, borderRadius: 5 },
+  passengerTripText: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.onSurface },
+  fareSoft: { fontSize: 12, fontWeight: '600', color: Colors.muted },
+  riderMockCard: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  riderMockAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  riderMockInitials: { color: Colors.primary, fontWeight: '800', fontSize: 14 },
+  riderMockName: { fontWeight: '800', fontSize: 15, color: Colors.onSurface },
+  riderMockMeta: { marginTop: 2, color: Colors.muted, fontSize: 12, fontWeight: '600' },
+  riderCallFab: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#16A34A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  passengerActions: { marginTop: 12, gap: 8 },
+  callRiderBtn: {
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  callRiderBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  sosOutline: {
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: Colors.danger,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sosOutlineText: { color: Colors.danger, fontWeight: '800', fontSize: 14 },
+  cancelRequestBtn: {
+    marginTop: 12,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#FEE2E2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelRequestBtnText: { color: '#DC2626', fontWeight: '800', fontSize: 14 },
+  skipBtn: {
+    marginTop: 10,
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  skipBtnText: { color: Colors.primary, fontWeight: '800', fontSize: 14 },
+  findBadge: { backgroundColor: '#64748B' },
+  doneBadge: { backgroundColor: '#0F766E' },
   liveBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1646,7 +2241,34 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
     borderColor: Colors.primary,
   },
+  trackFabNeed: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primaryDeep,
+  },
   trackFabText: { color: Colors.primary, fontWeight: '800', fontSize: 11 },
   trackFabTextOn: { color: '#fff' },
+  gpsEnableBanner: {
+    position: 'absolute',
+    alignSelf: 'center',
+    left: 16,
+    right: 16,
+    zIndex: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.primary,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    ...elevation(2),
+  },
+  gpsEnableBannerText: { color: '#fff', fontWeight: '700', fontSize: 12, flexShrink: 1 },
+  gpsEnableCta: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: 12,
+    textDecorationLine: 'underline',
+  },
   backText: { color: Colors.primary, fontWeight: '800', fontSize: 13 },
 });

@@ -4,7 +4,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  FlatList,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   Platform,
@@ -12,14 +12,14 @@ import {
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Colors } from '../constants/brand';
 import { DEFAULT_COUNTRY, searchCountries } from '../constants/countries';
-import { composeE164, displayInternationalPhone, splitPhone } from '../utils/phone';
+import { composeE164, splitPhone } from '../utils/phone';
 
 /**
- * Country + national number. Uses an inline dropdown (not a nested Modal)
- * so it works inside AuthModal on web.
+ * Compact country dial box + phone number field.
+ * Country is a small selectable/searchable box; number types freely.
  */
-export default function PhoneInputField({ label, value, onChangeE164, hint, t, onFocus, error }) {
-  const { width, height } = useWindowDimensions();
+export default function PhoneInputField({ label, value, onChangeE164, t, onFocus, error }) {
+  const { height } = useWindowDimensions();
   const parsed = splitPhone(value);
   const [country, setCountry] = useState(parsed.country || DEFAULT_COUNTRY);
   const [national, setNational] = useState(parsed.national);
@@ -33,13 +33,11 @@ export default function PhoneInputField({ label, value, onChangeE164, hint, t, o
     const next = splitPhone(value, DEFAULT_COUNTRY);
     setCountry(next.country);
     setNational(next.national);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync from parent only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   const matches = useMemo(() => searchCountries(query), [query]);
-  const preview = displayInternationalPhone(composeE164(country, national) || value);
-  const listMax = Math.min(320, Math.max(180, height * 0.35));
-  const compact = width < 420;
+  const listMax = Math.min(280, Math.max(160, height * 0.32));
 
   const emit = (nextCountry, nextNational) => {
     onChangeE164?.(composeE164(nextCountry, nextNational), nextCountry);
@@ -76,30 +74,21 @@ export default function PhoneInputField({ label, value, onChangeE164, hint, t, o
     <View style={[styles.wrap, open && styles.wrapOpen]}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
 
-      <View style={[styles.numberRow, compact && styles.numberRowStack]}>
+      <View style={styles.numberRow}>
         <TouchableOpacity
-          style={[styles.countryBtn, compact && styles.countryBtnFull, error && styles.fieldError]}
+          style={[styles.countryBtn, error && styles.fieldError]}
           onPress={() => {
             setOpen((v) => !v);
             setQuery('');
           }}
           activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel={t?.('searchCountry') || 'Select country'}
         >
           <Text style={styles.countryDial}>+{country.dial}</Text>
-          <Text style={styles.countryName} numberOfLines={1}>
-            {country.name}
-          </Text>
-          <FontAwesome5
-            name={open ? 'chevron-up' : 'chevron-down'}
-            size={11}
-            color={Colors.muted}
-          />
+          <FontAwesome5 name={open ? 'chevron-up' : 'chevron-down'} size={10} color={Colors.muted} />
         </TouchableOpacity>
 
         <TextInput
-          style={[styles.number, compact && styles.numberFull, error && styles.fieldError]}
+          style={[styles.number, error && styles.fieldError]}
           value={national}
           onChangeText={onNational}
           keyboardType="phone-pad"
@@ -119,86 +108,70 @@ export default function PhoneInputField({ label, value, onChangeE164, hint, t, o
             style={styles.sheetSearch}
             value={query}
             onChangeText={setQuery}
-            placeholder={t?.('searchCountry') || 'Type country name'}
+            placeholder={t?.('searchCountry') || 'Search country'}
             placeholderTextColor={Colors.muted}
             autoFocus={Platform.OS !== 'web'}
             autoCapitalize="words"
           />
-          <FlatList
-            data={matches}
-            keyExtractor={(item) => item.iso}
+          <ScrollView
             keyboardShouldPersistTaps="handled"
             nestedScrollEnabled
-            style={{ maxHeight: listMax - 56 }}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={[styles.row, item.iso === country.iso && styles.rowOn]}
-                onPress={() => pickCountry(item)}
-              >
-                <Text style={styles.rowName}>{item.name}</Text>
-                <Text style={styles.rowDial}>+{item.dial}</Text>
-              </TouchableOpacity>
-            )}
-            ListEmptyComponent={
+            style={{ maxHeight: listMax - 52 }}
+          >
+            {matches.length === 0 ? (
               <Text style={styles.empty}>{t?.('noCountryMatch') || 'No country found'}</Text>
-            }
-          />
+            ) : (
+              matches.map((item) => (
+                <TouchableOpacity
+                  key={item.iso}
+                  style={[styles.row, item.iso === country.iso && styles.rowOn]}
+                  onPress={() => pickCountry(item)}
+                >
+                  <Text style={styles.rowName}>{item.name}</Text>
+                  <Text style={styles.rowDial}>+{item.dial}</Text>
+                </TouchableOpacity>
+              ))
+            )}
+          </ScrollView>
         </View>
       ) : null}
-
-      {preview ? <Text style={styles.preview}>{preview}</Text> : null}
-      {hint ? <Text style={styles.hint}>{hint}</Text> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { marginBottom: 12, zIndex: 1 },
+  wrap: { marginBottom: 8, zIndex: 1 },
   wrapOpen: { zIndex: 40 },
-  label: { fontSize: 12, fontWeight: '700', color: Colors.muted, marginBottom: 6 },
+  label: { fontSize: 12, fontWeight: '600', color: Colors.muted, marginBottom: 6 },
   numberRow: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
-  numberRowStack: { flexDirection: 'column' },
   countryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    maxWidth: 168,
-    minWidth: 118,
+    justifyContent: 'center',
+    gap: 4,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    borderRadius: 10,
+    backgroundColor: Colors.primarySoft,
+    paddingHorizontal: 8,
+    paddingVertical: 9,
+    minWidth: 68,
+    maxWidth: 78,
   },
-  countryBtnFull: { maxWidth: '100%', width: '100%' },
-  countryName: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.onSurface },
-  countryDial: { fontSize: 15, fontWeight: '800', color: Colors.primary },
-  fieldError: {
-    borderColor: Colors.danger,
-    backgroundColor: 'rgba(229,72,77,0.05)',
-  },
-  errorText: {
-    marginTop: 6,
-    color: Colors.danger,
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  countryDial: { fontSize: 14, fontWeight: '800', color: Colors.primary },
+  fieldError: { borderColor: Colors.danger, borderBottomColor: Colors.danger },
+  errorText: { marginTop: 6, color: Colors.danger, fontSize: 12, fontWeight: '600' },
   number: {
     flex: 1,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 17,
-    fontWeight: '700',
+    borderBottomWidth: 1.5,
+    borderBottomColor: Colors.primary,
+    paddingHorizontal: 4,
+    paddingVertical: 10,
+    fontSize: 16,
+    fontWeight: '600',
     color: Colors.onSurface,
-    backgroundColor: Colors.surface,
-    letterSpacing: 0.4,
     minWidth: 0,
   },
-  numberFull: { width: '100%' },
   dropdown: {
     marginTop: 8,
     borderWidth: 1,
@@ -207,9 +180,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     overflow: 'hidden',
     ...Platform.select({
-      web: { boxShadow: '0 10px 28px rgba(26,29,38,0.14)' },
+      web: { boxShadow: '0 10px 28px rgba(47,106,184,0.14)' },
       default: {
-        shadowColor: '#1A1D26',
+        shadowColor: '#2F6AB8',
         shadowOpacity: 0.12,
         shadowRadius: 12,
         shadowOffset: { width: 0, height: 6 },
@@ -221,30 +194,22 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 11,
     fontSize: 15,
     color: Colors.onSurface,
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.primarySoft,
   },
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 11,
     paddingHorizontal: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
   },
-  rowOn: { backgroundColor: Colors.primarySoft || '#F0ECFF' },
+  rowOn: { backgroundColor: Colors.primarySoft },
   rowName: { fontWeight: '700', color: Colors.onSurface, flex: 1, marginRight: 8 },
   rowDial: { fontWeight: '800', color: Colors.primary },
   empty: { color: Colors.muted, textAlign: 'center', padding: 16 },
-  preview: {
-    marginTop: 8,
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.onSurface,
-    letterSpacing: 0.3,
-  },
-  hint: { color: Colors.muted, fontSize: 12, marginTop: 6, lineHeight: 16 },
 });

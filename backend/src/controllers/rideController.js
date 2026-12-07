@@ -34,6 +34,8 @@ const {
   offerExpiresAtSql,
   searchExpiresAtSql,
   ensureSearchWindow,
+  autoOfferNextRider,
+  rematchAfterRiderCancel,
   SEARCH_TIMEOUT_MS,
   RIDER_OFFER_TIMEOUT_MS,
 } = require('../services/rideOfferService');
@@ -461,9 +463,10 @@ async function book(req, res) {
       `INSERT INTO rides
        (passenger_id, rider_id, vehicle_id, pickup_address, pickup_lat, pickup_lng,
         dropoff_address, dropoff_lat, dropoff_lng, distance_km, estimated_price,
-        eta_seconds, estimated_duration_seconds, route_coordinates, status, payment_method, payment_status,
+        eta_seconds, estimated_duration_seconds, route_coordinates, planned_route_coordinates,
+        status, payment_method, payment_status,
         excluded_rider_ids, offer_expires_at, search_expires_at, offer_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', 'cash', 'pending', ?, ?, ?, 'pending')`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', 'cash', 'pending', ?, ?, ?, 'pending')`,
       [
         req.user.id,
         preferredRiderId,
@@ -478,6 +481,7 @@ async function book(req, res) {
         price.estimatedPrice,
         price.etaSeconds,
         price.etaSeconds,
+        routeJson,
         routeJson,
         JSON.stringify([]),
         offerAt,
@@ -1021,34 +1025,58 @@ async function respond(req, res) {
         [ride.id, rider.id]
       );
 
-      await notifyUser(
-        ride.passenger_id,
-        'Rider declined',
-        `Rider ${name} declined your request.`,
-        'ride_rejected',
-        { ride_id: ride.id, rider_id: rider.id, rider_name: name }
-      );
-
-      const updated = await loadRideDetail(ride.id);
       const io = req.app.get('io');
       if (io) {
-        const payload = {
-          ...updated,
-          offer_event: 'declined',
-          offer_rider_name: name,
-          excluded_rider_ids: parseExcluded(updated),
-        };
-        io.to(`ride:${ride.id}`).emit('ride:updated', payload);
-        io.to(`user:${ride.passenger_id}`).emit('ride:offer_declined', {
-          ride_id: ride.id,
-          rider_id: rider.id,
-          rider_name: name,
-          ride: updated,
-        });
         io.to(`rider:${rider.id}`).emit('ride:offer_cancelled', { ride_id: ride.id });
+        io.to(`user:${req.user.id}`).emit('ride:offer_cancelled', { ride_id: ride.id });
       }
 
-      return ok(res, { ride: updated }, 'Ride declined');
+      // Intelligent rematch — automatically find another nearby rider
+      const rematch = await autoOfferNextRider(req.app, ride.id, {
+        reason: 'rejected',
+        previousRiderName: name,
+      });
+
+      const updated = await loadRideDetail(ride.id);
+      if (!rematch.offered && !rematch.no_rider) {
+        await notifyUser(
+          ride.passenger_id,
+          'Rider declined',
+          `${name} declined. Looking for another nearby rider…`,
+          'ride_rejected',
+          { ride_id: ride.id, rider_id: rider.id, rider_name: name }
+        );
+        if (io && updated) {
+          io.to(`ride:${ride.id}`).emit('ride:updated', {
+            ...updated,
+            offer_event: 'declined',
+            offer_rider_name: name,
+            excluded_rider_ids: parseExcluded(updated),
+          });
+          io.to(`user:${ride.passenger_id}`).emit('ride:offer_declined', {
+            ride_id: ride.id,
+            rider_id: rider.id,
+            rider_name: name,
+            ride: updated,
+          });
+        }
+      }
+
+      return ok(
+        res,
+        {
+          ride: updated,
+          rematch: {
+            offered: !!rematch.offered,
+            no_rider: !!rematch.no_rider,
+          },
+        },
+        rematch.offered
+          ? 'Declined — next nearby rider notified'
+          : rematch.no_rider
+            ? 'Declined — no replacement rider nearby'
+            : 'Ride declined'
+      );
     }
 
     const [vehicle] = await query(
@@ -1078,7 +1106,8 @@ async function respond(req, res) {
     const acceptResult = await query(
       `UPDATE rides
        SET rider_id = ?, vehicle_id = ?, status = 'accepted',
-           offer_expires_at = NULL, offer_status = 'accepted'
+           offer_expires_at = NULL, offer_status = 'accepted',
+           accepted_at = COALESCE(accepted_at, NOW())
        WHERE id = ? AND status = 'requested' AND rider_id = ?`,
       [rider.id, vehicle?.id || null, ride.id, rider.id]
     );
@@ -1186,14 +1215,18 @@ async function updateStatus(req, res) {
     const updates = ['status = ?'];
     const params = [status];
 
+    if (status === 'accepted') {
+      updates.push('accepted_at = COALESCE(accepted_at, NOW())');
+    }
     if (status === 'in_progress') {
-      updates.push('started_at = NOW()');
+      updates.push('started_at = COALESCE(started_at, NOW())');
+      updates.push('accepted_at = COALESCE(accepted_at, NOW())');
     }
     if (status === 'completed') {
       updates.push('completed_at = NOW()');
       updates.push('final_price = estimated_price');
       updates.push(
-        'actual_duration_seconds = TIMESTAMPDIFF(SECOND, COALESCE(started_at, created_at), NOW())'
+        'actual_duration_seconds = TIMESTAMPDIFF(SECOND, COALESCE(started_at, accepted_at, created_at), NOW())'
       );
     }
     let cancelledBy = null;
@@ -1203,6 +1236,43 @@ async function updateStatus(req, res) {
         : actor.isAssignedRider && !actor.isPassenger
           ? 'rider'
           : 'passenger';
+
+      // Rider cancels after accepting → rematch instead of hard cancel
+      if (
+        cancelledBy === 'rider' &&
+        ['accepted', 'rider_arrived'].includes(ride.status) &&
+        ride.rider_id
+      ) {
+        const [riderUser] = await query(
+          `SELECT u.full_name FROM riders r JOIN users u ON u.id = r.user_id WHERE r.id = ?`,
+          [ride.rider_id]
+        );
+        const rematch = await rematchAfterRiderCancel(
+          req.app,
+          ride.id,
+          ride.rider_id,
+          riderUser?.full_name
+        );
+        const updated = await loadRideDetail(ride.id);
+        return ok(
+          res,
+          {
+            ride: updated,
+            rematch: {
+              offered: !!rematch.offered,
+              no_rider: !!rematch.no_rider,
+            },
+            amount_to_pay_rider: updated?.estimated_price,
+            payment_note: PAY_NOTE,
+          },
+          rematch.offered
+            ? 'Cancelled — another nearby rider was notified'
+            : rematch.no_rider
+              ? 'Cancelled — no replacement rider nearby. Passenger can book again.'
+              : 'Trip cancelled — searching for another rider'
+        );
+      }
+
       updates.push('cancelled_by = ?');
       updates.push("offer_status = 'cancelled'");
       updates.push('offer_expires_at = NULL');
@@ -1254,6 +1324,13 @@ async function updateStatus(req, res) {
         [ride.estimated_price, ride.rider_id]
       );
       try {
+        // Keep original planned route for admin history, then store actual GPS trail
+        await query(
+          `UPDATE rides
+           SET planned_route_coordinates = COALESCE(planned_route_coordinates, route_coordinates)
+           WHERE id = ?`,
+          [ride.id]
+        );
         const trail = await query(
           `SELECT lat, lng FROM ride_locations WHERE ride_id = ? ORDER BY recorded_at ASC LIMIT 400`,
           [ride.id]
@@ -1345,6 +1422,10 @@ async function updateStatus(req, res) {
         if (ride.passenger_id) recipients.add(Number(ride.passenger_id));
         if (riderProfile?.user_id) recipients.add(Number(riderProfile.user_id));
       }
+      // Passenger cancel must notify the offered/assigned rider immediately
+      if (cancelledBy === 'passenger' && riderProfile?.user_id) {
+        recipients.add(Number(riderProfile.user_id));
+      }
       for (const userId of recipients) {
         if (!userId || Number(userId) === Number(req.user.id)) continue;
         const [person] = await query('SELECT full_name FROM users WHERE id = ?', [userId]);
@@ -1362,7 +1443,34 @@ async function updateStatus(req, res) {
 
     const [updated] = await query('SELECT * FROM rides WHERE id = ?', [req.params.id]);
     const io = req.app.get('io');
-    if (io) io.to(`ride:${ride.id}`).emit('ride:updated', updated);
+    if (io && updated) {
+      const payload = {
+        ...updated,
+        cancelled_by: cancelledBy || updated.cancelled_by || null,
+      };
+      io.to(`ride:${ride.id}`).emit('ride:updated', payload);
+      if (ride.passenger_id) io.to(`user:${ride.passenger_id}`).emit('ride:updated', payload);
+      if (ride.rider_id) {
+        io.to(`rider:${ride.rider_id}`).emit('ride:updated', payload);
+        if (status === 'cancelled') {
+          io.to(`rider:${ride.rider_id}`).emit('ride:offer_cancelled', {
+            ride_id: ride.id,
+            reason: 'passenger_cancelled',
+            cancelled_by: cancelledBy,
+          });
+        }
+      }
+      if (riderProfile?.user_id) {
+        io.to(`user:${riderProfile.user_id}`).emit('ride:updated', payload);
+        if (status === 'cancelled' && cancelledBy === 'passenger') {
+          io.to(`user:${riderProfile.user_id}`).emit('ride:cancelled', {
+            ride_id: ride.id,
+            cancelled_by: 'passenger',
+            ride: payload,
+          });
+        }
+      }
+    }
 
     return ok(
       res,
@@ -1487,7 +1595,11 @@ async function pingLocation(req, res) {
       at: new Date().toISOString(),
     };
     const io = req.app.get('io');
-    if (io) io.to(`ride:${ride.id}`).emit('passenger:location', payload);
+    if (io) {
+      io.to(`ride:${ride.id}`).emit('passenger:location', payload);
+      // Admin live map — same ping as rider GPS on staff room
+      io.to('staff').emit('passenger:location', payload);
+    }
     return ok(res, { updated: true });
   } catch (err) {
     return fail(res, 'Failed to share location', 500);

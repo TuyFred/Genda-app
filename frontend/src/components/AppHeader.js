@@ -213,12 +213,12 @@ const styles = StyleSheet.create({
   },
   brandLight: { color: '#fff' },
   signBtn: {
-    backgroundColor: Colors.accent,
+    backgroundColor: Colors.cta,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 999,
   },
-  signBtnText: { color: '#1A1D26', fontWeight: '800', fontSize: 12 },
+  signBtnText: { color: '#fff', fontWeight: '800', fontSize: 12 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   iconBtn: {
     width: 36,

@@ -1,28 +1,33 @@
-import React, { useState, useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
-  TextInput,
-  TouchableOpacity,
+  Image,
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
   Alert,
-  ActivityIndicator,
   ScrollView,
-  Image,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { Colors } from '../constants/brand';
-import { Radius, Button, elevation } from '../constants/theme';
-import LanguageSwitcher from '../components/LanguageSwitcher';
+import { Typography } from '../constants/theme';
 import { localizedError } from '../utils/errors';
 import { normalizeLoginId } from '../utils/phone';
+import {
+  AnimatedScreen,
+  GendaButton,
+  GendaInput,
+  hapticError,
+  hapticSuccess,
+} from '../ui';
 
 export default function LoginScreen({ navigation }) {
   const { login } = useAuth();
   const { t } = useLanguage();
+  const insets = useSafeAreaInsets();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -32,6 +37,7 @@ export default function LoginScreen({ navigation }) {
     if (loginLock.current) return;
     const id = normalizeLoginId(username);
     if (!id || !password) {
+      hapticError();
       Alert.alert(t('error'), t('usernamePasswordRequired'));
       return;
     }
@@ -39,7 +45,9 @@ export default function LoginScreen({ navigation }) {
     setLoading(true);
     try {
       await login(id, password);
+      hapticSuccess();
     } catch (err) {
+      hapticError();
       Alert.alert(t('loginFailed'), localizedError(t, err?.response?.data?.message || err.message));
     } finally {
       loginLock.current = false;
@@ -48,139 +56,133 @@ export default function LoginScreen({ navigation }) {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <TouchableOpacity onPress={() => navigation.navigate('Landing')} style={{ marginBottom: 12 }}>
-          <Text style={{ color: Colors.secondary, fontWeight: '700' }}>{t('backHome')}</Text>
-        </TouchableOpacity>
-        <Image source={require('../../assets/app-logo.png')} style={styles.appIcon} />
-        <Text style={styles.brand}>{t('appName')}</Text>
-        <Text style={styles.tagline}>{t('tagline')}</Text>
-        <LanguageSwitcher variant="compact" style={styles.lang} />
+    <AnimatedScreen>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 28 },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <GendaButton
+            title={`← ${t('backHome') || 'Back'}`}
+            variant="muted"
+            haptic="none"
+            onPress={() => navigation.navigate('Landing')}
+            style={styles.backBtn}
+            textStyle={styles.backBtnText}
+          />
 
-        <View style={styles.card}>
-          <Text style={styles.label}>{t('emailOrPhone')}</Text>
-          <TextInput
-            style={styles.input}
+          <Image
+            source={require('../../assets/app-logo.png')}
+            style={styles.appIcon}
+            resizeMode="cover"
+          />
+          <Text style={styles.heading}>{t('signIn')}</Text>
+          <Text style={styles.sub}>{t('emailOrPhonePlaceholder')}</Text>
+
+          <GendaInput
+            label={t('emailOrPhone')}
             value={username}
             onChangeText={setUsername}
             placeholder={t('emailOrPhonePlaceholder')}
-            placeholderTextColor={Colors.muted}
             autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            returnKeyType="next"
           />
-
-          <Text style={styles.label}>{t('password')}</Text>
-          <TextInput
-            style={styles.input}
+          <GendaInput
+            label={t('password')}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
             placeholder="••••••••"
-            placeholderTextColor={Colors.muted}
+            returnKeyType="go"
+            onSubmitEditing={onLogin}
           />
 
-          <TouchableOpacity style={styles.btn} onPress={onLogin} disabled={loading}>
-            {loading ? (
-              <ActivityIndicator color={Colors.onCta} />
-            ) : (
-              <Text style={styles.btnText}>{t('signIn')}</Text>
-            )}
-          </TouchableOpacity>
+          <GendaButton
+            title={t('signIn')}
+            onPress={onLogin}
+            loading={loading}
+            haptic="medium"
+            style={styles.cta}
+          />
 
-          <TouchableOpacity onPress={() => navigation.navigate('Register')}>
-            <Text style={styles.link}>{t('createAccountFree')}</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+          <GendaButton
+            title={`${t('createAccountFree')} — ${t('signUp')}`}
+            variant="muted"
+            haptic="light"
+            onPress={() => navigation.navigate('Register')}
+            style={styles.linkBtn}
+            textStyle={styles.linkText}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </AnimatedScreen>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
-    ...(Platform.OS === 'web'
-      ? {
-          // @ts-ignore web-only
-          backgroundImage: 'linear-gradient(160deg, #E8EEF8 0%, #F5F7FB 45%, #FFF8E0 100%)',
-          minHeight: '100vh',
-        }
-      : null),
+    backgroundColor: '#fff',
   },
   scroll: {
     flexGrow: 1,
-    justifyContent: 'center',
-    padding: 24,
+    paddingHorizontal: 28,
     width: '100%',
-    maxWidth: 480,
+    maxWidth: 440,
     alignSelf: 'center',
   },
-  appIcon: {
-    width: 96,
-    height: 96,
-    borderRadius: 22,
-    alignSelf: 'center',
+  backBtn: {
+    alignSelf: 'flex-start',
+    height: 40,
+    paddingHorizontal: 12,
     marginBottom: 12,
-    ...elevation(1),
+    borderRadius: 12,
   },
-  brand: {
-    fontSize: 36,
+  backBtnText: {
+    fontSize: 14,
     fontWeight: '700',
     color: Colors.primary,
-    textAlign: 'center',
-    letterSpacing: -0.5,
   },
-  tagline: {
-    fontSize: 15,
-    color: Colors.muted,
-    textAlign: 'center',
-    marginBottom: 12,
-    marginTop: 8,
+  appIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    alignSelf: 'center',
+    marginBottom: 18,
   },
-  lang: { marginBottom: 24 },
-  card: {
-    backgroundColor: Colors.surface,
-    borderRadius: Radius.xl,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    ...elevation(1),
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.muted,
-    marginBottom: 6,
-    marginTop: 12,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    fontSize: 16,
+  heading: {
+    ...Typography.display,
     color: Colors.onSurface,
-    backgroundColor: Colors.background,
-  },
-  btn: {
-    backgroundColor: Colors.cta,
-    height: Button.height,
-    borderRadius: Button.radius,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 24,
-  },
-  btnText: { color: Colors.onCta, fontSize: 16, fontWeight: '800' },
-  link: {
-    color: Colors.secondary,
     textAlign: 'center',
-    marginTop: 20,
+  },
+  sub: {
+    ...Typography.caption,
+    color: Colors.muted,
+    textAlign: 'center',
+    marginTop: 6,
+    marginBottom: 18,
+  },
+  cta: {
+    marginTop: 12,
+    borderRadius: 999,
+  },
+  linkBtn: {
+    marginTop: 14,
+    height: 44,
+    backgroundColor: 'transparent',
+  },
+  linkText: {
     fontSize: 14,
     fontWeight: '600',
+    color: Colors.muted,
   },
 });

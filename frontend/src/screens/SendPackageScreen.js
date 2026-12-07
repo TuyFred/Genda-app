@@ -16,9 +16,12 @@ import {
 import MapView, { Marker, Polyline } from '../components/MapView';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { deliveryApi } from '../services/api';
+import { deliveryApi, riderApi } from '../services/api';
 import NearbyRiderCard from '../components/NearbyRiderCard';
 import RiderPreviewPanel from '../components/RiderPreviewPanel';
+import PoiLayer from '../components/PoiLayer';
+import PlaceDetailsCard from '../components/PlaceDetailsCard';
+import useNearbyPlaces from '../hooks/useNearbyPlaces';
 import { Colors } from '../constants/brand';
 import { RWANDA_OVERVIEW, STREET_DELTA } from '../constants/theme';
 import { useWebLayout } from '../hooks/useWebLayout';
@@ -29,6 +32,7 @@ import { getPhoneGps, regionFromCoords } from '../utils/gps';
 import { localizedError } from '../utils/errors';
 import { normalizeE164, isValidPhone } from '../utils/phone';
 import PhoneInputField from '../components/PhoneInputField';
+import { haversineKm, previewPackageFare } from '../utils/fare';
 
 const GREEN = '#16A34A';
 const DROP_RED = '#EF4444';
@@ -55,12 +59,15 @@ export default function SendPackageScreen({ navigation }) {
   const [weightKg, setWeightKg] = useState('1');
   const [fare, setFare] = useState(null);
   const [distanceKm, setDistanceKm] = useState(null);
+  const [etaMinutes, setEtaMinutes] = useState(null);
   const [routeCoords, setRouteCoords] = useState([]);
   const [liveRiders, setLiveRiders] = useState([]);
   const [previewRider, setPreviewRider] = useState(null);
   const [estimating, setEstimating] = useState(false);
   const [booking, setBooking] = useState(false);
   const [detecting, setDetecting] = useState(false);
+  const [mapPoi, setMapPoi] = useState(null);
+  const nearbyPlaces = useNearbyPlaces(pickup || drop);
 
   useEffect(() => {
     detectPickup();
@@ -129,21 +136,48 @@ export default function SendPackageScreen({ navigation }) {
     }
   };
 
+  // Instant local preview so package price feels snappy (server confirms next)
+  useEffect(() => {
+    if (!pickup || !drop) {
+      setFare(null);
+      setDistanceKm(null);
+      setEtaMinutes(null);
+      return;
+    }
+    const km = haversineKm(pickup, drop);
+    setDistanceKm(km);
+    setFare(previewPackageFare(km, Number(weightKg) || 1));
+    setEtaMinutes(Math.max(1, Math.round((km / 22) * 60)));
+  }, [pickup?.latitude, pickup?.longitude, drop?.latitude, drop?.longitude, weightKg]);
+
   const runEstimate = useCallback(async () => {
     if (!pickup || !drop) return;
     setEstimating(true);
     try {
-      const { data } = await deliveryApi.estimate({
-        pickup_lat: pickup.latitude,
-        pickup_lng: pickup.longitude,
-        dropoff_lat: drop.latitude,
-        dropoff_lng: drop.longitude,
-        package_weight_kg: Number(weightKg) || 1,
-      });
+      const [{ data }, nearbyRes] = await Promise.all([
+        deliveryApi.estimate({
+          pickup_lat: pickup.latitude,
+          pickup_lng: pickup.longitude,
+          dropoff_lat: drop.latitude,
+          dropoff_lng: drop.longitude,
+          package_weight_kg: Number(weightKg) || 1,
+        }),
+        riderApi.nearby(pickup.latitude, pickup.longitude, null, 100).catch(() => null),
+      ]);
       const price = data.data?.price;
-      setFare(price?.estimatedPrice ?? null);
-      setDistanceKm(price?.distanceKm ?? null);
-      setLiveRiders(data.data?.nearby_riders || []);
+      if (price?.estimatedPrice != null) setFare(price.estimatedPrice);
+      if (price?.distanceKm != null) setDistanceKm(price.distanceKm);
+      if (price?.etaMinutes != null) setEtaMinutes(price.etaMinutes);
+      const fromEstimate = data.data?.riders || data.data?.nearby_riders || [];
+      const fromNearby = nearbyRes?.data?.data?.riders || nearbyRes?.data?.data?.nearby_riders || [];
+      const merged = [...fromEstimate];
+      const seen = new Set(fromEstimate.map((r) => String(r.rider_id)));
+      for (const r of fromNearby) {
+        if (seen.has(String(r.rider_id))) continue;
+        seen.add(String(r.rider_id));
+        merged.push(r);
+      }
+      setLiveRiders(merged);
       const route = data.data?.route_coordinates || [];
       setRouteCoords(Array.isArray(route) ? route : []);
       if (route?.length > 1 && mapRef.current?.fitToCoordinates) {
@@ -160,8 +194,11 @@ export default function SendPackageScreen({ navigation }) {
   }, [pickup, drop, weightKg, t]);
 
   useEffect(() => {
-    if (pickup && drop) runEstimate();
-  }, [pickup?.latitude, pickup?.longitude, drop?.latitude, drop?.longitude, weightKg]);
+    if (!pickup || !drop) return undefined;
+    runEstimate();
+    const timer = setInterval(() => runEstimate(), 8000);
+    return () => clearInterval(timer);
+  }, [pickup?.latitude, pickup?.longitude, drop?.latitude, drop?.longitude, weightKg, runEstimate]);
 
   const onBook = async (rider) => {
     const chosen = rider || previewRider;
@@ -234,7 +271,12 @@ export default function SendPackageScreen({ navigation }) {
   return (
     <View style={[styles.root, isDesktop && styles.rootDesktop]}>
       <View style={[styles.mapPane, isDesktop && styles.mapPaneDesktop]}>
-        <MapView ref={mapRef} style={StyleSheet.absoluteFill} initialRegion={mapRegion} showsUserLocation>
+        <MapView
+          ref={mapRef}
+          style={{ ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' }}
+          initialRegion={mapRegion}
+          showsUserLocation
+        >
           {pickup ? (
             <Marker coordinate={pickup} title={t('pickup')} pinColor={GREEN} kind="pickup" label="A" />
           ) : null}
@@ -247,9 +289,10 @@ export default function SendPackageScreen({ navigation }) {
               <Polyline coordinates={routeCoords} strokeColor={GREEN} strokeWidth={5} />
             </>
           ) : null}
+          <PoiLayer places={nearbyPlaces} onSelect={setMapPoi} max={28} />
           {liveRiders
             .filter((r) => Number.isFinite(Number(r.current_lat)) && Number.isFinite(Number(r.current_lng)))
-            .slice(0, 12)
+            .slice(0, 16)
             .map((r) => (
               <Marker
                 key={r.rider_id}
@@ -262,6 +305,25 @@ export default function SendPackageScreen({ navigation }) {
               />
             ))}
         </MapView>
+
+        {mapPoi ? (
+          <View style={[styles.poiCardWrap, { top: insets.top + (isDesktop ? 24 : 168) }]}>
+            <PlaceDetailsCard place={mapPoi} t={t} onClose={() => setMapPoi(null)} />
+          </View>
+        ) : null}
+
+        {fare != null && distanceKm != null ? (
+          <View style={[styles.mapStatRow, !isDesktop && { bottom: (sheetH || 320) + 18 }]}>
+            <View style={styles.mapStatChip}>
+              <FontAwesome5 name="clock" size={12} color="#fff" solid />
+              <Text style={styles.mapStatText}>{etaMinutes || '—'} min</Text>
+            </View>
+            <View style={styles.mapStatChip}>
+              <FontAwesome5 name="route" size={12} color="#fff" solid />
+              <Text style={styles.mapStatText}>{Number(distanceKm).toFixed(1)} km</Text>
+            </View>
+          </View>
+        ) : null}
 
         {!isDesktop ? (
           <View style={[styles.topChrome, { top: insets.top + 8 }]}>
@@ -443,17 +505,26 @@ export default function SendPackageScreen({ navigation }) {
 
               {fare != null ? (
                 <View style={styles.fareChip}>
-                  <Text style={styles.fareChipLabel}>{t('estimatedFare')}</Text>
+                  <View style={styles.fareChipTop}>
+                    <FontAwesome5 name="box" size={14} color={Colors.onSurface} solid />
+                    <Text style={styles.fareChipLabel}>{t('findPackageHelperFast')}</Text>
+                  </View>
                   <Text style={styles.fareChipVal}>{Number(fare).toLocaleString()} RWF</Text>
                   <Text style={styles.fareChipMeta}>
-                    {distanceKm != null ? `${distanceKm} km · ` : ''}
-                    {t('paymentCash')}
+                    {distanceKm != null ? `${Number(distanceKm).toFixed(1)} km` : ''}
+                    {etaMinutes != null ? ` · ${etaMinutes} min` : ''}
+                    {` · ${t('paymentCash')}`}
                   </Text>
+                  <Text style={styles.fareHint}>{t('packageFareHint')}</Text>
                 </View>
               ) : null}
 
               <View style={styles.sheetHead}>
-                <Text style={styles.sheetTitle}>{t('nearbyRidersTitle')}</Text>
+                <Text style={styles.sheetTitle}>
+                  {liveRiders.length
+                    ? `${liveRiders.length} ${t('helpersOnline')}`
+                    : t('nearbyRidersTitle')}
+                </Text>
                 {estimating ? <ActivityIndicator color={GREEN} /> : null}
               </View>
               <Text style={styles.nearbyHint}>{t('packageNearbyHint')}</Text>
@@ -631,9 +702,38 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(22,163,74,0.18)',
   },
-  fareChipLabel: { fontSize: 11, fontWeight: '700', color: Colors.muted },
+  fareChipTop: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
+  fareChipLabel: { fontSize: 12, fontWeight: '800', color: Colors.onSurface },
   fareChipVal: { fontSize: 22, fontWeight: '800', color: Colors.onSurface, marginTop: 2 },
   fareChipMeta: { fontSize: 12, color: Colors.muted, marginTop: 2, fontWeight: '600' },
+  fareHint: { fontSize: 11, color: Colors.muted, marginTop: 6, fontWeight: '600', lineHeight: 15 },
+  mapStatRow: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 24,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    zIndex: 6,
+    pointerEvents: 'none',
+  },
+  mapStatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(15,23,42,0.88)',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    minWidth: 92,
+  },
+  mapStatText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  poiCardWrap: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 9,
+  },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
   sheetTitle: { fontSize: 17, fontWeight: '800', color: Colors.onSurface },
   nearbyHint: { color: Colors.muted, fontSize: 12, marginBottom: 10, fontWeight: '600' },

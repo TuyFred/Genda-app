@@ -1,29 +1,33 @@
 import React from 'react';
 import { Marker } from './MapView';
+import { poiColor, poiGlyph } from '../constants/poiKinds';
 
 /**
- * Nearby place pins. Only pass props that react-native-maps Marker supports
- * on Android — unknown props have caused native crashes on some devices.
+ * Named place signs on the map (hospital, church, airport, …).
  */
-export default function PoiLayer({ places = [], onSelect }) {
-  return places.map((p) => {
+export default function PoiLayer({ places = [], onSelect, max = 48 }) {
+  return places.slice(0, max).map((p) => {
     const lat = Number(p.latitude);
     const lng = Number(p.longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    const key = String(p.id || `${p.kind}-${p.name}-${lat}-${lng}`);
+    const kind = p.kind || 'market';
+    const key = String(p.id || `${kind}-${p.name}-${lat}-${lng}`);
+    const glyph = p.glyph || poiGlyph(kind);
+    const color = p.color || poiColor(kind);
     return (
       <Marker
         key={key}
         coordinate={{ latitude: lat, longitude: lng }}
         title={p.name || undefined}
-        description={p.summary || p.kind || undefined}
-        pinColor={p.color || '#EA580C'}
-        tracksViewChanges={false}
+        description={p.summary || kind}
+        pinColor={color}
+        kind={kind}
+        label={glyph}
         onPress={() => {
           try {
             onSelect?.(p);
           } catch {
-            /* never let a place tap kill the APK */
+            /* never let a place tap kill the app */
           }
         }}
       />

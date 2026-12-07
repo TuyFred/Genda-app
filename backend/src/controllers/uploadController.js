@@ -8,6 +8,15 @@ const fs = require('fs');
 async function uploadAvatar(req, res) {
   try {
     if (!req.file) return fail(res, 'No image selected', 400);
+    const mime = String(req.file.mimetype || '');
+    if (!/^image\//i.test(mime)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {
+        /* ignore */
+      }
+      return fail(res, 'Profile photo must be an image (JPG, PNG, or WEBP)', 400);
+    }
     const url = publicUploadUrl(req.file.filename);
     await query('UPDATE users SET avatar_url = ? WHERE id = ?', [url, req.user.id]);
     const [user] = await query(
@@ -118,17 +127,6 @@ async function uploadRiderDocument(req, res) {
       await query(`UPDATE riders SET ${column} = ? WHERE id = ?`, [url, rider.id]);
     }
 
-    if (kind === 'insurance') {
-      await query('UPDATE riders SET moto_doc_url = ? WHERE id = ?', [url, rider.id]);
-    }
-    if (kind === 'moto') {
-      try {
-        await query('UPDATE riders SET insurance_doc_url = ? WHERE id = ?', [url, rider.id]);
-      } catch {
-        /* older databases without insurance_doc_url */
-      }
-    }
-
     if (kind === 'support') {
       await query('UPDATE users SET support_doc_url = ? WHERE id = ?', [url, req.user.id]);
     }
@@ -149,21 +147,70 @@ async function uploadRiderDocument(req, res) {
       );
     }
 
-    const [updated] = await query('SELECT * FROM riders WHERE id = ?', [rider.id]);
+    // Changing required docs after verify → re-approval (keep force-duty offline until re-approved)
     if (rider.is_verified && kind !== 'support') {
       try {
         await query(
           `UPDATE riders
-           SET is_verified = 0, is_online = 0, profile_edit_access = 0,
+           SET is_verified = 0, is_online = 0, admin_force_duty = 0, profile_edit_access = 0,
                profile_edit_requested_at = NULL,
                verification_note = 'Document updated — awaiting admin re-approval'
            WHERE id = ?`,
           [rider.id]
         );
       } catch {
-        /* older databases */
+        try {
+          await query(
+            `UPDATE riders
+             SET is_verified = 0, is_online = 0, profile_edit_access = 0,
+                 profile_edit_requested_at = NULL,
+                 verification_note = 'Document updated — awaiting admin re-approval'
+             WHERE id = ?`,
+            [rider.id]
+          );
+        } catch {
+          /* older databases */
+        }
       }
     }
+
+    // Fresh rider row AFTER status updates (client must not see stale verified/online)
+    let updated;
+    try {
+      const [row] = await query(
+        `SELECT r.*, v.plate_number, v.moto_type, v.id AS vehicle_id
+         FROM riders r
+         LEFT JOIN vehicles v ON v.rider_id = r.id AND v.is_active = 1
+         WHERE r.id = ?`,
+        [rider.id]
+      );
+      updated = row;
+    } catch {
+      const [row] = await query('SELECT * FROM riders WHERE id = ?', [rider.id]);
+      updated = row;
+    }
+
+    // If already verified (or force-duty) and docs now complete → auto On duty when GPS known
+    try {
+      const { docsReady } = require('../services/riderEligibilityService');
+      const { tryAutoOnlineRider } = require('../services/riderOnlineService');
+      if (
+        updated &&
+        (Number(updated.is_verified) === 1 || Number(updated.admin_force_duty) === 1) &&
+        docsReady(updated, { plate_number: updated.plate_number })
+      ) {
+        const auto = await tryAutoOnlineRider(rider.id, {
+          io: req.app.get('io'),
+          requireGps: false,
+        });
+        if (auto?.ok && auto.rider) {
+          updated = { ...updated, ...auto.rider, is_online: 1 };
+        }
+      }
+    } catch (autoErr) {
+      console.warn('uploadRiderDocument auto-online', autoErr?.message || autoErr);
+    }
+
     return ok(res, { url, kind, rider: updated }, 'Document uploaded');
   } catch (err) {
     console.error('uploadRiderDocument', err);

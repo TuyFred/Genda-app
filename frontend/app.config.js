@@ -1,6 +1,6 @@
 const LIVE_API = 'https://api.gnitafrica.com';
 
-/** GENDA uses OpenStreetMap tiles only — no Google Maps API key. */
+/** GENDA maps: MapLibre + OpenStreetMap (OpenFreeMap) — no Google Maps API key. */
 const apiUrl = process.env.EXPO_PUBLIC_API_URL || LIVE_API;
 const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || apiUrl;
 const easProfile = process.env.EAS_BUILD_PROFILE || '';
@@ -10,13 +10,13 @@ export default {
   expo: {
     name: 'GENDA',
     slug: 'genda',
-    version: '1.1.5',
+    version: '1.1.8',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
     scheme: 'genda',
     newArchEnabled: false,
-    primaryColor: '#FAD201',
+    primaryColor: '#4A90E2',
     description:
       'GENDA — Safe. Fast. Nearby. Book verified moto rides across Rwanda with live GPS tracking. Pay your rider directly (cash, MoMo, or other).',
     splash: {
@@ -40,9 +40,6 @@ export default {
         NSPhotoLibraryUsageDescription:
           'GENDA needs photo access so riders can upload ID documents and payment proof.',
         LSApplicationQueriesSchemes: [
-          'comgooglemaps',
-          'comgooglemaps-x-callback',
-          'googlechromes',
           'whatsapp',
           'googlegmail',
           'instagram',
@@ -53,7 +50,7 @@ export default {
     },
     android: {
       package: 'rw.genda.app',
-      versionCode: 31,
+      versionCode: 33,
       softwareKeyboardLayoutMode: 'resize',
       permissions: [
         'ACCESS_COARSE_LOCATION',
@@ -136,7 +133,6 @@ export default {
             buildToolsVersion: '36.0.0',
             manifestQueries: {
               package: [
-                'com.google.android.apps.maps',
                 'com.whatsapp',
                 'com.instagram.android',
                 'com.google.android.gm',
@@ -145,19 +141,11 @@ export default {
               intent: [
                 {
                   action: 'android.intent.action.VIEW',
-                  data: { scheme: 'google.navigation' },
-                },
-                {
-                  action: 'android.intent.action.VIEW',
                   data: { scheme: 'geo' },
                 },
                 {
                   action: 'android.intent.action.VIEW',
-                  data: { scheme: 'https', host: 'maps.google.com' },
-                },
-                {
-                  action: 'android.intent.action.VIEW',
-                  data: { scheme: 'https', host: 'www.google.com' },
+                  data: { scheme: 'https', host: 'www.openstreetmap.org' },
                 },
                 {
                   action: 'android.intent.action.VIEW',
@@ -184,8 +172,7 @@ export default {
     extra: {
       apiUrl,
       socketUrl,
-      // OSM tiles only in-app; Google key unused for map rendering (external nav only).
-      googleMapsApiKey: '',
+      // In-app maps: OpenStreetMap + device GPS + Socket.IO — no Google Maps API key
       privacyUrl: 'https://api.gnitafrica.com/privacy',
       termsUrl: 'https://api.gnitafrica.com/terms',
       eas: {
@@ -195,6 +182,6 @@ export default {
     updates: {
       fallbackToCacheTimeout: 0,
     },
-    runtimeVersion: '1.1.5',
+    runtimeVersion: '1.1.8',
   },
 };

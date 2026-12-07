@@ -130,8 +130,8 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
           return;
         }
         await login(username, form.password);
-        flash('success', t('welcomeBack'));
         onClose();
+        showToast(t('welcomeBack'), 'success');
       } else if (mode === 'register') {
         const { ok, phone } = validateRegister();
         if (!ok) {
@@ -189,17 +189,10 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
     mode === 'login'
       ? t('welcomeBack')
       : mode === 'register'
-        ? t('createAccount')
+        ? t('createAccount') || 'Sign Up'
         : mode === 'forgot'
           ? t('forgotTitle')
           : t('setNewPassword');
-
-  const sub =
-    mode === 'login'
-      ? t('loginSub')
-      : mode === 'register'
-        ? t('joinGendaSub')
-        : t('forgotSub');
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -227,13 +220,12 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
             </TouchableOpacity>
 
             <View style={styles.brandBlock}>
-              <GendaLogo size={isPhone ? 64 : 76} framed />
-              <Text style={styles.brandName}>{t('appName')}</Text>
-              <Text style={styles.brandTag}>{t('tagline')}</Text>
+              <GendaLogo size={mode === 'login' ? 40 : isPhone ? 48 : 56} framed />
             </View>
 
-            <Text style={[styles.title, isPhone && styles.titlePhone]}>{title}</Text>
-            <Text style={styles.sub}>{sub}</Text>
+            {mode !== 'login' ? (
+              <Text style={[styles.title, isPhone && styles.titlePhone]}>{title}</Text>
+            ) : null}
             {formMessage ? (
               <View
                 style={[
@@ -501,7 +493,7 @@ function PasswordField({ label, value, onChangeText, onFocus, visible, onToggle,
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: Colors.overlay,
+    backgroundColor: 'transparent',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -547,41 +539,18 @@ const styles = StyleSheet.create({
   },
   brandBlock: {
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
     marginTop: 4,
-  },
-  brandName: {
-    marginTop: 10,
-    fontSize: 22,
-    fontWeight: '800',
-    color: Colors.primary,
-    letterSpacing: -0.4,
-  },
-  brandTag: {
-    marginTop: 4,
-    fontSize: 11,
-    fontWeight: '700',
-    color: Colors.muted,
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
   },
   title: {
-    fontSize: 20,
+    fontSize: 26,
     fontWeight: '800',
-    color: Colors.onSurface,
+    color: Colors.primary,
     textAlign: 'center',
     letterSpacing: -0.3,
+    marginBottom: 14,
   },
-  titlePhone: { fontSize: 18 },
-  sub: {
-    color: Colors.muted,
-    marginTop: 6,
-    marginBottom: 12,
-    lineHeight: 18,
-    fontSize: 13,
-    textAlign: 'center',
-    paddingHorizontal: 6,
-  },
+  titlePhone: { fontSize: 24 },
   formMsg: {
     borderRadius: 12,
     paddingVertical: 10,
@@ -607,21 +576,18 @@ const styles = StyleSheet.create({
   formMsgTextError: { color: Colors.danger },
   formScroll: { flexGrow: 0 },
   formContent: { paddingBottom: 8 },
-  label: { fontSize: 12, fontWeight: '700', color: Colors.muted, marginBottom: 6 },
+  label: { fontSize: 12, fontWeight: '600', color: Colors.muted, marginBottom: 4 },
   input: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    fontSize: 15,
+    borderBottomWidth: 1.5,
+    borderBottomColor: Colors.primary,
+    paddingHorizontal: 2,
+    paddingVertical: 10,
+    fontSize: 16,
     color: Colors.onSurface,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
   inputError: {
-    borderColor: Colors.danger,
-    backgroundColor: 'rgba(229,72,77,0.05)',
+    borderBottomColor: Colors.danger,
   },
   errorText: {
     marginTop: 6,
@@ -632,32 +598,30 @@ const styles = StyleSheet.create({
   passWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    paddingRight: 10,
+    borderBottomWidth: 1.5,
+    borderBottomColor: Colors.primary,
+    paddingRight: 4,
   },
   passInput: {
     flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    fontSize: 15,
+    paddingHorizontal: 2,
+    paddingVertical: 10,
+    fontSize: 16,
     color: Colors.onSurface,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
   eyeBtn: { padding: 8 },
   roleRow: {
     flexDirection: 'row',
-    backgroundColor: '#ECEFF5',
-    borderRadius: 12,
+    backgroundColor: Colors.primarySoft,
+    borderRadius: 999,
     padding: 4,
     marginBottom: 14,
   },
   roleChip: {
     flex: 1,
-    borderRadius: 10,
-    paddingVertical: 11,
+    borderRadius: 999,
+    paddingVertical: 10,
     alignItems: 'center',
   },
   roleChipOn: { backgroundColor: Colors.cta },
@@ -668,6 +632,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 10,
     marginBottom: 4,
+    marginTop: 8,
   },
   check: {
     width: 22,
@@ -683,13 +648,13 @@ const styles = StyleSheet.create({
   termsText: { flex: 1, color: Colors.muted, fontSize: 12, lineHeight: 18, fontWeight: '500' },
   btn: {
     backgroundColor: Colors.cta,
-    borderRadius: 14,
-    height: 50,
+    borderRadius: 999,
+    height: 52,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 10,
+    marginTop: 18,
   },
-  btnText: { color: Colors.onCta, fontWeight: '800', fontSize: 15 },
+  btnText: { color: Colors.onCta, fontWeight: '800', fontSize: 16 },
   linkWrap: { alignItems: 'center', marginTop: 12 },
   link: { color: Colors.primary, fontWeight: '700', fontSize: 13 },
   switchRow: { alignItems: 'center', marginTop: 14, marginBottom: 2 },

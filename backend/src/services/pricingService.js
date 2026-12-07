@@ -29,8 +29,9 @@ function clampFareField(n, range, fallback) {
   return Math.min(max, Math.max(min, v));
 }
 
+/** Nearest 10 RWF — matches Kigali moto cash prices (e.g. 1,460 RWF). */
 function roundCash(amount) {
-  return Math.round(Number(amount) / 50) * 50;
+  return Math.round(Number(amount) / 10) * 10;
 }
 
 async function getPricing() {
@@ -45,8 +46,28 @@ async function getPricing() {
         night_fee_percent: config.pricing.nightFeePercent,
         max_fare: config.pricing.maxFare,
       };
+
+  // Legacy passenger defaults (100–125/km) → market reference 500 + 130/km (7.4 km ≈ 1,460 RWF)
+  let baseFare = Number(base.base_fare ?? config.pricing.baseFare);
+  let perKm = Number(base.per_km ?? config.pricing.perKm);
+  let minimumFare = Number(base.minimum_fare ?? config.pricing.minimumFare ?? baseFare);
+  let maxFare = Number(base.max_fare ?? config.pricing.maxFare);
+  if (
+    [0, 400, 500].includes(baseFare) &&
+    [100, 120, 125].includes(perKm)
+  ) {
+    baseFare = config.pricing.baseFare;
+    perKm = config.pricing.perKm;
+    minimumFare = config.pricing.minimumFare;
+    maxFare = Math.max(maxFare || 0, config.pricing.maxFare);
+  }
+
   return {
     ...base,
+    base_fare: baseFare,
+    per_km: perKm,
+    minimum_fare: minimumFare,
+    max_fare: maxFare,
     night_start_hour: Number(base.night_start_hour ?? config.pricing.nightStartHour),
     night_end_hour: Number(base.night_end_hour ?? config.pricing.nightEndHour),
     included_km: INCLUDED_KM,
@@ -74,7 +95,7 @@ function fairBillableKm(roadKm, pickupLat, pickupLng, dropLat, dropLng, maxBilla
  * Dynamic fare from admin-saved pricing_config (Kigali-realistic):
  * fare = base_fare + (km × per_km), then raise to minimum, then cap at maximum.
  * Night percent applies only inside the admin night window (Kigali time).
- * Example defaults: 500 + 125×8 km ≈ 1,500 RWF (Kimironko → Downtown).
+ * Example: 500 + 130×7.4 km ≈ 1,460 RWF (~19 min across Kigali).
  */
 function computeFairFare(pricing, billableKm) {
   const baseFare = clampFareField(
@@ -215,33 +236,37 @@ async function calculateDeliveryPrice(pickupLat, pickupLng, dropLat, dropLng, we
     dropLng,
     maxBillableKm
   );
-  const extraKm = billableKm;
   const maxFare = clampFareField(
     pricing.max_fare || config.pricing.maxFare,
     FARE_LIMITS.maxFare,
     config.pricing.maxFare
   );
-  const minimum = clampFareField(
-    pricing.minimum_fare,
-    FARE_LIMITS.minimum,
-    config.pricing.minimumFare
-  );
-  let price =
-    clampFareField(pricing.base_fare, FARE_LIMITS.baseFare, config.pricing.baseFare) +
-    extraKm * clampFareField(pricing.per_km, FARE_LIMITS.perKm, config.pricing.perKm) +
-    Number(weightKg) * Number(pricing.delivery_per_kg || config.pricing.deliveryPerKg);
+  const pkgBase = Number(pricing.delivery_base || config.pricing.deliveryBase || 700);
+  const pkgPerKm = Number(pricing.delivery_per_km || config.pricing.deliveryPerKm || 140);
+  const pkgPerKg = Number(pricing.delivery_per_kg || config.pricing.deliveryPerKg || 150);
+  const pkgMin = Number(pricing.delivery_minimum || config.pricing.deliveryMinimum || 800);
+  const weight = Math.max(0.5, Number(weightKg) || 1);
+
+  let price = pkgBase + billableKm * pkgPerKm + weight * pkgPerKg;
 
   if (isNightTime(new Date(), pricing.night_start_hour, pricing.night_end_hour)) {
     price += price * (clampFareField(pricing.night_fee_percent, FARE_LIMITS.night, 5) / 100);
   }
-  if (price < minimum) price = minimum;
+  if (price < pkgMin) price = pkgMin;
   if (price > maxFare) price = maxFare;
+
+  const etaSeconds = Math.max(60, Number(route.durationSeconds) || 60);
 
   return {
     distanceKm: Math.round(billableKm * 100) / 100,
     estimatedPrice: roundCash(price),
+    etaSeconds,
+    etaMinutes: Math.max(1, Math.round(etaSeconds / 60)),
+    weightKg: weight,
     currency: 'RWF',
+    fare_to_pay_rider: roundCash(price),
     route_coordinates: route.polyline,
+    route_source: route.source,
   };
 }
 

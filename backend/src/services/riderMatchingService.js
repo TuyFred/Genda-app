@@ -2,6 +2,7 @@ const { query } = require('../config/db');
 const { haversineKm } = require('../utils/helpers');
 const { durationsToPoint } = require('./googleMapsService');
 const { GPS_FRESH_MINUTES } = require('../constants/riderPresence');
+const { ensureRiderForceDutyColumn } = require('../utils/ensureRiderForceDutyColumn');
 
 /** Rough Rwanda bbox — catch emulator GPS in USA/Europe. */
 function isInRwanda(lat, lng) {
@@ -35,6 +36,7 @@ async function releaseExpiredOffersGlobal() {
  * Excludes blocked, busy (on trip / fresh pending offer), and optional excludeIds.
  */
 async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, excludeIds = []) {
+  await ensureRiderForceDutyColumn().catch(() => {});
   await releaseExpiredOffersGlobal();
 
   // Keep On-duty riders with a pin visible even if the last GPS tick was delayed.
@@ -69,7 +71,7 @@ async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, exclude
       ORDER BY vv.id DESC LIMIT 1
     )
     WHERE r.is_online = 1
-      AND r.is_verified = 1
+      AND (r.is_verified = 1 OR IFNULL(r.admin_force_duty, 0) = 1)
       AND r.current_lat IS NOT NULL
       AND r.current_lng IS NOT NULL
       AND u.is_active = 1
@@ -177,7 +179,7 @@ async function countMatchableOnline(excludeIds = []) {
       ORDER BY vv.id DESC LIMIT 1
     )
     WHERE r.is_online = 1
-      AND r.is_verified = 1
+      AND (r.is_verified = 1 OR IFNULL(r.admin_force_duty, 0) = 1)
       AND r.current_lat IS NOT NULL
       AND r.current_lng IS NOT NULL
       AND u.is_active = 1
@@ -199,49 +201,83 @@ async function countMatchableOnline(excludeIds = []) {
 
 /** Why this rider is / isn't visible to passengers (for On-duty screen). */
 async function explainRiderVisibility(riderId) {
-  const [row] = await query(
-    `SELECT
-       r.id AS rider_id,
-       r.is_online,
-       r.is_verified,
-       r.current_lat,
-       r.current_lng,
-       r.last_location_at,
-       r.subscription_status,
-       r.subscription_expires_at,
-       r.admin_free_access,
-       u.is_active AS user_active,
-       v.id AS vehicle_id,
-       v.plate_number,
-       (
-         SELECT ri.id FROM rides ri
-         WHERE ri.rider_id = r.id
-           AND (
-             ri.status IN ('accepted', 'rider_arrived', 'in_progress')
-             OR (
-               ri.status = 'requested'
-               AND ri.offer_expires_at IS NOT NULL
-               AND ri.offer_expires_at > NOW()
-               AND ri.created_at >= DATE_SUB(NOW(), INTERVAL 8 MINUTE)
+  await ensureRiderForceDutyColumn().catch(() => {});
+  let row;
+  try {
+    [row] = await query(
+      `SELECT
+         r.id AS rider_id,
+         r.is_online,
+         r.is_verified,
+         r.admin_force_duty,
+         r.current_lat,
+         r.current_lng,
+         r.last_location_at,
+         r.subscription_status,
+         r.subscription_expires_at,
+         r.admin_free_access,
+         u.is_active AS user_active,
+         v.id AS vehicle_id,
+         v.plate_number,
+         (
+           SELECT ri.id FROM rides ri
+           WHERE ri.rider_id = r.id
+             AND (
+               ri.status IN ('accepted', 'rider_arrived', 'in_progress')
+               OR (
+                 ri.status = 'requested'
+                 AND ri.offer_expires_at IS NOT NULL
+                 AND ri.offer_expires_at > NOW()
+                 AND ri.created_at >= DATE_SUB(NOW(), INTERVAL 8 MINUTE)
+               )
              )
-           )
-         LIMIT 1
-       ) AS busy_ride_id
-     FROM riders r
-     JOIN users u ON u.id = r.user_id
-     LEFT JOIN vehicles v ON v.id = (
-       SELECT vv.id FROM vehicles vv
-       WHERE vv.rider_id = r.id AND vv.is_active = 1
-       ORDER BY vv.id DESC LIMIT 1
-     )
-     WHERE r.id = ?`,
-    [riderId]
-  );
+           LIMIT 1
+         ) AS busy_ride_id
+       FROM riders r
+       JOIN users u ON u.id = r.user_id
+       LEFT JOIN vehicles v ON v.id = (
+         SELECT vv.id FROM vehicles vv
+         WHERE vv.rider_id = r.id AND vv.is_active = 1
+         ORDER BY vv.id DESC LIMIT 1
+       )
+       WHERE r.id = ?`,
+      [riderId]
+    );
+  } catch {
+    [row] = await query(
+      `SELECT
+         r.id AS rider_id,
+         r.is_online,
+         r.is_verified,
+         0 AS admin_force_duty,
+         r.current_lat,
+         r.current_lng,
+         r.last_location_at,
+         r.subscription_status,
+         r.subscription_expires_at,
+         r.admin_free_access,
+         u.is_active AS user_active,
+         v.id AS vehicle_id,
+         v.plate_number,
+         NULL AS busy_ride_id
+       FROM riders r
+       JOIN users u ON u.id = r.user_id
+       LEFT JOIN vehicles v ON v.id = (
+         SELECT vv.id FROM vehicles vv
+         WHERE vv.rider_id = r.id AND vv.is_active = 1
+         ORDER BY vv.id DESC LIMIT 1
+       )
+       WHERE r.id = ?`,
+      [riderId]
+    );
+  }
   if (!row) return { visible: false, reason: 'Rider not found' };
 
   const reasons = [];
   if (Number(row.is_online) !== 1) reasons.push('off_duty');
-  if (Number(row.is_verified) !== 1) reasons.push('not_verified');
+  if (Number(row.is_verified) !== 1 && Number(row.admin_force_duty) !== 1) {
+    reasons.push('not_verified');
+  }
   if (!row.user_active) reasons.push('user_inactive');
   if (row.current_lat == null || row.current_lng == null) reasons.push('no_gps');
   if (!row.vehicle_id) reasons.push('no_vehicle');

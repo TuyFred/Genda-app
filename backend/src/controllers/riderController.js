@@ -161,6 +161,7 @@ async function setOnline(req, res) {
       const gate = await enforceRiderEligibility(rider);
       if (!gate.ok) return fail(res, gate.reason, gate.code || 403);
 
+      const forceDuty = Number(rider.admin_force_duty) === 1;
       const vehicle = await ensureActiveVehicle(rider.id);
       if (!vehicle || !String(vehicle.plate_number || '').trim()) {
         return fail(
@@ -169,7 +170,8 @@ async function setOnline(req, res) {
           403
         );
       }
-      if (!docsReady(rider, vehicle)) {
+      // Admin force-duty may skip docs; verified riders need full required set
+      if (!forceDuty && !docsReady(rider, vehicle)) {
         return fail(
           res,
           'Upload national ID, driving licence and insurance, then wait for admin approval before going on duty.',
@@ -334,8 +336,12 @@ async function updateLocation(req, res) {
         is_online: Number(rider.is_online) === 1,
         at: new Date().toISOString(),
       };
-      io.emit('rider:location', payload);
-      if (ride_id) io.to(`ride:${ride_id}`).emit('ride:location', payload);
+      // Privacy: trip room only (+ staff). No global broadcast.
+      if (ride_id) {
+        io.to(`ride:${ride_id}`).emit('ride:location', payload);
+        io.to(`ride:${ride_id}`).emit('rider:location', payload);
+      }
+      io.to('staff').emit('rider:location', payload);
     }
 
     return ok(res, { updated: true });

@@ -59,10 +59,36 @@ export default function RideSocketListener() {
 
     const key = (rideId, status) => `${rideId}:${status}`;
 
+    const showPassengerRematch = (payload, kind = 'rematch') => {
+      const rideId = payload?.ride_id || payload?.id || payload?.ride?.id;
+      if (!rideId) return;
+      if (rider?.id && Number(payload?.rider_id) === Number(rider.id)) return;
+      const name =
+        payload?.rider_name ||
+        payload?.offer_rider_name ||
+        payload?.previous_rider_name ||
+        t('rider');
+      const k = key(rideId, kind);
+      if (seenRef.current.has(k)) return;
+      seenRef.current.add(k);
+      const isCancel = kind === 'rider_cancelled' || payload?.reason === 'rider_cancelled';
+      showRideEvent({
+        icon: isCancel ? '🔄' : '🔍',
+        title: isCancel
+          ? t('riderCancelledSearchingTitle')
+          : t('searchingAnotherRiderTitle'),
+        body: isCancel
+          ? t('riderCancelledSearchingBody', { name })
+          : t('searchingAnotherRiderBody', { name }),
+        primaryLabel: t('chooseAnotherRider'),
+        onPrimary: () => navigate('TrackRide', { rideId }),
+        accent: Colors.primary,
+      });
+    };
+
     const showPassengerNoResponse = (payload) => {
       const rideId = payload?.ride_id || payload?.id;
       if (!rideId) return;
-      // Assigned rider should not see passenger timeout UI
       if (rider?.id && Number(payload?.rider_id) === Number(rider.id)) return;
       const name = payload?.rider_name || payload?.offer_rider_name || t('rider');
       const k = key(rideId, 'expired');
@@ -93,6 +119,49 @@ export default function RideSocketListener() {
         primaryLabel: t('chooseAnotherRider'),
         onPrimary: () => navigate('TrackRide', { rideId }),
         accent: '#DC2626',
+      });
+    };
+
+    const showPassengerNoRider = (payload) => {
+      const rideId = payload?.ride_id || payload?.id || payload?.ride?.id;
+      if (!rideId) return;
+      const k = key(rideId, 'no_rider');
+      if (seenRef.current.has(k)) return;
+      seenRef.current.add(k);
+      showRideEvent({
+        icon: '📭',
+        title: t('noRiderAcceptedTitle'),
+        body: t('noRiderAcceptedBody'),
+        primaryLabel: t('searchAgain'),
+        onPrimary: () => navigate('BookRide'),
+        accent: Colors.danger,
+      });
+    };
+
+    const showRiderPassengerCancelled = (payload) => {
+      if (!rider?.id) return;
+      const rideId = payload?.ride_id || payload?.id;
+      if (!rideId) return;
+      const reason = payload?.reason || payload?.cancelled_by;
+      // Ignore offer timeout / rematch cleanup — only show passenger cancel
+      if (reason && reason !== 'passenger' && reason !== 'passenger_cancelled') {
+        seenRef.current.delete(key(rideId, 'new'));
+        return;
+      }
+      if (payload?.cancelled_by && payload.cancelled_by !== 'passenger') {
+        seenRef.current.delete(key(rideId, 'new'));
+        return;
+      }
+      const k = key(rideId, 'passenger_cancelled');
+      if (seenRef.current.has(k)) return;
+      seenRef.current.add(k);
+      seenRef.current.delete(key(rideId, 'new'));
+      showRideEvent({
+        icon: '🚫',
+        title: t('tripCancelledByPassengerTitle'),
+        body: t('tripCancelledByPassengerBody'),
+        primaryLabel: t('continue'),
+        accent: Colors.danger,
       });
     };
 
@@ -169,6 +238,22 @@ export default function RideSocketListener() {
     const onUpdated = (ride) => {
       if (!ride?.id) return;
 
+      if (ride.offer_event === 'rematching') {
+        showPassengerRematch(
+          {
+            ride_id: ride.id,
+            rider_id: ride.rider_id,
+            previous_rider_name: ride.previous_rider_name || ride.offer_rider_name,
+            reason: ride.rematch_reason,
+          },
+          ride.rematch_reason === 'rider_cancelled' ? 'rider_cancelled' : 'rematch'
+        );
+        return;
+      }
+      if (ride.offer_event === 'no_rider' || ride.status === 'no_rider') {
+        showPassengerNoRider(ride);
+        return;
+      }
       if (ride.offer_event === 'expired') {
         showPassengerNoResponse({
           ride_id: ride.id,
@@ -193,6 +278,16 @@ export default function RideSocketListener() {
       const isTripPassenger = Number(ride.passenger_id) === Number(user.id);
       const isAssignedRider =
         !!rider?.id && Number(ride.rider_id) === Number(rider.id);
+
+      if (
+        ride.status === 'cancelled' &&
+        ride.cancelled_by === 'passenger' &&
+        isAssignedRider
+      ) {
+        seenRef.current.add(statusKey);
+        showRiderPassengerCancelled(ride);
+        return;
+      }
 
       if (ride.status === 'accepted' && isTripPassenger) {
         seenRef.current.add(statusKey);
@@ -249,16 +344,26 @@ export default function RideSocketListener() {
       };
       joinRooms();
       socket.on('connect', joinRooms);
+      const onRematching = (payload) =>
+        showPassengerRematch(payload, payload?.reason || 'rematch');
       socket.on('ride:new', showRiderRequest);
       socket.on('ride:updated', onUpdated);
       socket.on('ride:offer_expired', showPassengerNoResponse);
       socket.on('ride:offer_declined', showPassengerDeclined);
+      socket.on('ride:rematching', onRematching);
+      socket.on('ride:no_rider', showPassengerNoRider);
+      socket.on('ride:cancelled', showRiderPassengerCancelled);
+      socket.on('ride:offer_cancelled', showRiderPassengerCancelled);
       return () => {
         socket.off('connect', joinRooms);
         socket.off('ride:new', showRiderRequest);
         socket.off('ride:updated', onUpdated);
         socket.off('ride:offer_expired', showPassengerNoResponse);
         socket.off('ride:offer_declined', showPassengerDeclined);
+        socket.off('ride:rematching', onRematching);
+        socket.off('ride:no_rider', showPassengerNoRider);
+        socket.off('ride:cancelled', showRiderPassengerCancelled);
+        socket.off('ride:offer_cancelled', showRiderPassengerCancelled);
       };
     };
 

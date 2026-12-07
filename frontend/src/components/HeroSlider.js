@@ -10,15 +10,15 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { FontAwesome5 } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import { Colors, HERO_SLIDES } from '../constants/brand';
 import { useLanguage } from '../context/LanguageContext';
 import { useWebLayout } from '../hooks/useWebLayout';
 
-/**
- * Full-bleed hero — light bottom fade only (no heavy cover), smooth paging.
- */
+/** Full-bleed hero — photo fully visible, no dark cover overlay. */
 export default function HeroSlider({ ctaLabel, onCtaPress }) {
   const { t, lang } = useLanguage();
+  const focused = useIsFocused();
   const { width: windowWidth } = useWindowDimensions();
   const { isDesktop, isWide, isTablet, isPhablet, isPhone, isShort, isTiny, homeHeroHeight } =
     useWebLayout();
@@ -29,16 +29,20 @@ export default function HeroSlider({ ctaLabel, onCtaPress }) {
   const indexRef = useRef(0);
   indexRef.current = index;
 
-  const onWrapLayout = useCallback((e) => {
-    const w = Math.round(e.nativeEvent.layout.width);
-    if (w > 0 && Math.abs(w - slideW) > 1) setSlideW(w);
-  }, [slideW]);
+  const onWrapLayout = useCallback(
+    (e) => {
+      const w = Math.round(e.nativeEvent.layout.width);
+      if (w > 0 && Math.abs(w - slideW) > 1) setSlideW(w);
+    },
+    [slideW]
+  );
 
   useEffect(() => {
     setSlideW(Math.max(1, Math.round(windowWidth)));
   }, [windowWidth]);
 
   useEffect(() => {
+    if (!focused || slideW < 1) return undefined;
     const timer = setInterval(() => {
       const next = (indexRef.current + 1) % HERO_SLIDES.length;
       setIndex(next);
@@ -51,22 +55,21 @@ export default function HeroSlider({ ctaLabel, onCtaPress }) {
           /* ignore */
         }
       }
-    }, 4800);
+    }, 5200);
     return () => clearInterval(timer);
-  }, [slideW]);
+  }, [slideW, focused]);
 
   const type = useMemo(() => {
-    if (isWide) return { title: 36, sub: 16, eye: 12, padX: 40, padB: 36, max: 520 };
-    if (isDesktop) return { title: 32, sub: 15, eye: 11, padX: 36, padB: 34, max: 460 };
-    if (isTablet) return { title: 28, sub: 14, eye: 11, padX: 28, padB: 32, max: 400 };
-    if (isPhablet) return { title: 24, sub: 14, eye: 10, padX: 22, padB: 30, max: 360 };
+    if (isWide) return { title: 32, sub: 15, padX: 36, padB: 44, max: 460 };
+    if (isDesktop) return { title: 28, sub: 14, padX: 32, padB: 42, max: 400 };
+    if (isTablet) return { title: 24, sub: 14, padX: 24, padB: 40, max: 360 };
+    if (isPhablet) return { title: 22, sub: 13, padX: 20, padB: 40, max: 320 };
     return {
-      title: isTiny ? 22 : 24,
-      sub: 13,
-      eye: 10,
+      title: isTiny ? 18 : 20,
+      sub: 12,
       padX: 18,
-      padB: isShort ? 28 : 32,
-      max: 340,
+      padB: isShort ? 36 : 42,
+      max: 300,
     };
   }, [isWide, isDesktop, isTablet, isPhablet, isTiny, isShort]);
 
@@ -83,25 +86,26 @@ export default function HeroSlider({ ctaLabel, onCtaPress }) {
         },
       ]}
     >
-      <Text style={[styles.eyebrow, { fontSize: type.eye }]}>{t('tagline')}</Text>
-      <Text
-        style={[styles.headline, { fontSize: type.title, lineHeight: type.title * 1.15 }]}
-        numberOfLines={2}
-      >
-        {t(item.titleKey)}
-      </Text>
-      <Text
-        style={[styles.subtitle, { fontSize: type.sub, lineHeight: type.sub * 1.4 }]}
-        numberOfLines={2}
-      >
-        {t(item.subtitleKey)}
-      </Text>
-      {showCta ? (
-        <TouchableOpacity style={styles.cta} onPress={onCtaPress} activeOpacity={0.9}>
-          <Text style={styles.ctaText}>{ctaLabel}</Text>
-          <FontAwesome5 name="arrow-right" size={12} color={Colors.onCta} solid />
-        </TouchableOpacity>
-      ) : null}
+      <View style={styles.copyCard}>
+        <Text
+          style={[styles.headline, { fontSize: type.title, lineHeight: type.title * 1.18 }]}
+          numberOfLines={2}
+        >
+          {t(item.titleKey)}
+        </Text>
+        <Text
+          style={[styles.subtitle, { fontSize: type.sub, lineHeight: type.sub * 1.4 }]}
+          numberOfLines={2}
+        >
+          {t(item.subtitleKey)}
+        </Text>
+        {showCta ? (
+          <TouchableOpacity style={styles.cta} onPress={onCtaPress} activeOpacity={0.9}>
+            <Text style={styles.ctaText}>{ctaLabel}</Text>
+            <FontAwesome5 name="arrow-right" size={11} color="#fff" solid />
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
   );
 
@@ -136,14 +140,12 @@ export default function HeroSlider({ ctaLabel, onCtaPress }) {
               ]}
               resizeMode="cover"
             />
-            {/* Light fade only under text — image stays visible */}
-            <View style={styles.fade} pointerEvents="none" />
             <View style={styles.copyAnchor}>{renderCopy(item)}</View>
           </View>
         )}
       />
 
-      <View style={[styles.dots, { bottom: isPhone ? 10 : 14 }]}>
+      <View style={[styles.dots, { bottom: isPhone ? 38 : 42 }]}>
         {HERO_SLIDES.map((s, i) => (
           <TouchableOpacity
             key={s.id}
@@ -167,7 +169,7 @@ export default function HeroSlider({ ctaLabel, onCtaPress }) {
 
 const styles = StyleSheet.create({
   wrap: {
-    backgroundColor: Colors.primaryDeep,
+    backgroundColor: '#E8F1FC',
     overflow: 'hidden',
     position: 'relative',
   },
@@ -176,60 +178,52 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  fade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '42%',
-    ...Platform.select({
-      web: {
-        backgroundImage:
-          'linear-gradient(180deg, rgba(6,26,69,0) 0%, rgba(6,26,69,0.35) 55%, rgba(6,26,69,0.72) 100%)',
-        backgroundColor: 'transparent',
-      },
-      default: {
-        backgroundColor: 'rgba(6, 26, 69, 0.45)',
-      },
-    }),
-  },
   copyAnchor: {
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'flex-end',
   },
   copy: { zIndex: 3 },
-  eyebrow: {
-    color: Colors.accent,
-    fontWeight: '800',
-    letterSpacing: 2,
-    marginBottom: 6,
-    textTransform: 'uppercase',
+  copyCard: {
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    ...Platform.select({
+      web: { boxShadow: '0 10px 28px rgba(26,58,107,0.14)' },
+      default: {
+        shadowColor: '#1A3A6B',
+        shadowOpacity: 0.14,
+        shadowRadius: 14,
+        shadowOffset: { width: 0, height: 6 },
+        elevation: 5,
+      },
+    }),
   },
   headline: {
-    color: '#fff',
+    color: Colors.onSurface,
     fontWeight: '800',
-    letterSpacing: -0.3,
+    letterSpacing: -0.35,
     marginBottom: 4,
   },
   subtitle: {
-    color: 'rgba(255,255,255,0.9)',
+    color: Colors.muted,
     fontWeight: '500',
   },
   cta: {
-    marginTop: 14,
+    marginTop: 12,
     alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     backgroundColor: Colors.cta,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     borderRadius: 999,
   },
   ctaText: {
-    color: Colors.onCta,
+    color: '#fff',
     fontWeight: '800',
-    fontSize: 14,
+    fontSize: 13,
   },
   dots: {
     position: 'absolute',
@@ -244,10 +238,13 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: 'rgba(255,255,255,0.4)',
+    backgroundColor: 'rgba(255,255,255,0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.95)',
   },
   dotActive: {
-    width: 20,
-    backgroundColor: Colors.accent,
+    width: 18,
+    backgroundColor: '#fff',
+    borderColor: '#fff',
   },
 });

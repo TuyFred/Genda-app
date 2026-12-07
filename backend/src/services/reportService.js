@@ -185,10 +185,12 @@ async function tripsReport(reqQuery = {}, scope = {}) {
     `SELECT ri.id, ri.status, ri.pickup_address, ri.dropoff_address,
             ri.pickup_lat, ri.pickup_lng, ri.dropoff_lat, ri.dropoff_lng,
             ri.distance_km, ri.estimated_price, ri.final_price, ri.created_at,
-            ri.started_at, ri.completed_at,
+            ri.accepted_at, ri.started_at, ri.completed_at, ri.actual_duration_seconds,
+            ri.route_coordinates, ri.planned_route_coordinates,
             pu.full_name AS passenger_name, pu.phone AS passenger_phone,
             ru.full_name AS rider_name, ru.phone AS rider_phone,
-            v.plate_number
+            v.plate_number,
+            (SELECT COUNT(*) FROM ride_locations rl WHERE rl.ride_id = ri.id) AS gps_points
      FROM rides ri
      JOIN users pu ON pu.id = ri.passenger_id
      LEFT JOIN riders rd ON rd.id = ri.rider_id
@@ -202,7 +204,11 @@ async function tripsReport(reqQuery = {}, scope = {}) {
   const headers = [
     { key: 'id', label: 'Trip #' },
     { key: 'status', label: 'Status' },
-    { key: 'created_at', label: 'Requested' },
+    { key: 'created_at', label: 'Booked (Kigali)' },
+    { key: 'accepted_at', label: 'Accepted (Kigali)' },
+    { key: 'started_at', label: 'Trip started (Kigali)' },
+    { key: 'completed_at', label: 'Ended (Kigali)' },
+    { key: 'duration', label: 'Duration' },
     { key: 'passenger_name', label: 'Passenger' },
     { key: 'passenger_phone', label: 'Passenger phone' },
     { key: 'rider_name', label: 'Rider' },
@@ -214,25 +220,44 @@ async function tripsReport(reqQuery = {}, scope = {}) {
     { key: 'dropoff_gps', label: 'Destination GPS' },
     { key: 'distance_km', label: 'Distance' },
     { key: 'fare', label: 'Fare' },
+    { key: 'gps_points', label: 'GPS trail points' },
+    { key: 'has_planned_route', label: 'Planned route saved' },
+    { key: 'has_actual_route', label: 'Actual route saved' },
   ];
-  const mapped = rows.map((r) => ({
-    id: r.id,
-    status: String(r.status || '').replace(/_/g, ' '),
-    created_at: fmtWhen(r.created_at),
-    passenger_name: r.passenger_name || '',
-    passenger_phone: r.passenger_phone || '',
-    rider_name: r.rider_name || '—',
-    rider_phone: r.rider_phone || '—',
-    plate_number: r.plate_number || '—',
-    pickup_address: r.pickup_address || '',
-    pickup_gps:
-      r.pickup_lat != null ? `${Number(r.pickup_lat).toFixed(6)}, ${Number(r.pickup_lng).toFixed(6)}` : '',
-    dropoff_address: r.dropoff_address || '',
-    dropoff_gps:
-      r.dropoff_lat != null ? `${Number(r.dropoff_lat).toFixed(6)}, ${Number(r.dropoff_lng).toFixed(6)}` : '',
-    distance_km: fmtKm(r.distance_km),
-    fare: fmtMoney(r.final_price || r.estimated_price || 0),
-  }));
+  const mapped = rows.map((r) => {
+    const durSec = Number(r.actual_duration_seconds || 0);
+    const duration =
+      durSec > 0
+        ? `${Math.floor(durSec / 60)} min ${durSec % 60}s`
+        : r.started_at && r.completed_at
+          ? ''
+          : '';
+    return {
+      id: r.id,
+      status: String(r.status || '').replace(/_/g, ' '),
+      created_at: fmtWhen(r.created_at),
+      accepted_at: fmtWhen(r.accepted_at),
+      started_at: fmtWhen(r.started_at),
+      completed_at: fmtWhen(r.completed_at),
+      duration,
+      passenger_name: r.passenger_name || '',
+      passenger_phone: r.passenger_phone || '',
+      rider_name: r.rider_name || '—',
+      rider_phone: r.rider_phone || '—',
+      plate_number: r.plate_number || '—',
+      pickup_address: r.pickup_address || '',
+      pickup_gps:
+        r.pickup_lat != null ? `${Number(r.pickup_lat).toFixed(6)}, ${Number(r.pickup_lng).toFixed(6)}` : '',
+      dropoff_address: r.dropoff_address || '',
+      dropoff_gps:
+        r.dropoff_lat != null ? `${Number(r.dropoff_lat).toFixed(6)}, ${Number(r.dropoff_lng).toFixed(6)}` : '',
+      distance_km: fmtKm(r.distance_km),
+      fare: fmtMoney(r.final_price || r.estimated_price || 0),
+      gps_points: Number(r.gps_points || 0),
+      has_planned_route: yesNo(!!r.planned_route_coordinates || !!r.route_coordinates),
+      has_actual_route: yesNo(!!r.route_coordinates),
+    };
+  });
   const completed = rows.filter((r) => r.status === 'completed').length;
   const fares = rows.reduce((s, r) => s + Number(r.final_price || r.estimated_price || 0), 0);
   return withQuery(

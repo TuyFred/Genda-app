@@ -18,9 +18,16 @@ async function tryOpen(urls) {
   return false;
 }
 
+function osmDirectionsUrl(oLat, oLng, dLat, dLng) {
+  return (
+    'https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=' +
+    `${oLat}%2C${oLng}%3B${dLat}%2C${dLng}`
+  );
+}
+
 /**
- * Open the Google Maps app on the phone for turn-by-turn driving.
- * Falls back to geo: then the Google Maps website.
+ * Open turn-by-turn navigation using device maps / OpenStreetMap.
+ * No Google Maps API key — uses geo: + OSM (optional Google Maps app deep link only).
  */
 export async function openGoogleMapsNav(lat, lng, label = 'Destination') {
   const latitude = num(lat);
@@ -29,23 +36,24 @@ export async function openGoogleMapsNav(lat, lng, label = 'Destination') {
 
   const dest = `${latitude},${longitude}`;
   const named = encodeURIComponent(String(label || 'Destination').slice(0, 80));
+  const osm = `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=17/${latitude}/${longitude}`;
 
   const urls =
     Platform.OS === 'ios'
       ? [
-          `comgooglemaps://?daddr=${dest}&directionsmode=driving`,
-          `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`,
+          `maps:0,0?q=${named}@${dest}`,
+          `geo:${dest}?q=${dest}(${named})`,
+          osm,
         ]
       : [
-          `google.navigation:q=${dest}&mode=d`,
           `geo:${dest}?q=${dest}(${named})`,
-          `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`,
+          osm,
         ];
 
   await tryOpen(urls);
 }
 
-/** Open Google Maps with a full origin → destination route (tracking / passenger view). */
+/** Open a full origin → destination route (tracking / passenger view). */
 export async function openGoogleMapsRoute(fromLat, fromLng, toLat, toLng, label = 'GENDA trip') {
   const oLat = num(fromLat);
   const oLng = num(fromLng);
@@ -57,23 +65,26 @@ export async function openGoogleMapsRoute(fromLat, fromLng, toLat, toLng, label 
     return openGoogleMapsNav(dLat, dLng, label);
   }
 
-  const origin = `${oLat},${oLng}`;
   const dest = `${dLat},${dLng}`;
-  const web = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=driving`;
+  const named = encodeURIComponent(String(label || 'GENDA trip').slice(0, 80));
+  const osm = osmDirectionsUrl(oLat, oLng, dLat, dLng);
 
   const urls =
     Platform.OS === 'ios'
-      ? [`comgooglemaps://?saddr=${origin}&daddr=${dest}&directionsmode=driving`, web]
+      ? [
+          `maps:?saddr=${oLat},${oLng}&daddr=${dest}`,
+          `geo:${dest}?q=${dest}(${named})`,
+          osm,
+        ]
       : [
-          `google.navigation:q=${dest}&mode=d`,
-          web,
-          `geo:${dest}?q=${dest}(${encodeURIComponent(label)})`,
+          `geo:${dest}?q=${dest}(${named})`,
+          osm,
         ];
 
   await tryOpen(urls);
 }
 
-/** Drop a pin in the Google Maps app (no navigation). */
+/** Drop a pin in the device map / OpenStreetMap (no navigation). */
 export async function openInGoogleMapsApp(lat, lng, label = 'GENDA') {
   const latitude = num(lat);
   const longitude = num(lng);
@@ -81,12 +92,12 @@ export async function openInGoogleMapsApp(lat, lng, label = 'GENDA') {
 
   const dest = `${latitude},${longitude}`;
   const named = encodeURIComponent(String(label || 'GENDA').slice(0, 80));
-  const web = `https://www.google.com/maps/search/?api=1&query=${dest}`;
+  const osm = `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=17/${latitude}/${longitude}`;
 
   const urls =
     Platform.OS === 'ios'
-      ? [`comgooglemaps://?q=${dest}&center=${dest}&zoom=16`, web]
-      : [`geo:${dest}?q=${dest}(${named})`, web];
+      ? [`maps:0,0?q=${named}@${dest}`, `geo:${dest}?q=${dest}(${named})`, osm]
+      : [`geo:${dest}?q=${dest}(${named})`, osm];
 
   await tryOpen(urls);
 }

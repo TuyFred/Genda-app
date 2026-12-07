@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { View, ActivityIndicator, StyleSheet, Platform } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -57,24 +58,27 @@ function AppReady() {
 
 export default function App() {
   return (
-    <SafeAreaProvider>
-      <ErrorBoundary>
-        <LanguageProvider>
-          <AuthProvider>
-            <RideEventProvider>
-              <ToastProvider>
-                <StatusBar style="light" />
-                <AppReady />
-              </ToastProvider>
-            </RideEventProvider>
-          </AuthProvider>
-        </LanguageProvider>
-      </ErrorBoundary>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.flex}>
+      <SafeAreaProvider>
+        <ErrorBoundary>
+          <LanguageProvider>
+            <AuthProvider>
+              <RideEventProvider>
+                <ToastProvider>
+                  <StatusBar style="light" />
+                  <AppReady />
+                </ToastProvider>
+              </RideEventProvider>
+            </AuthProvider>
+          </LanguageProvider>
+        </ErrorBoundary>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   appRoot: {
     flex: 1,
     backgroundColor: Colors.background,

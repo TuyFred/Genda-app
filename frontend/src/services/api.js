@@ -21,6 +21,8 @@ let onUnauthorized = null;
 let unauthorizedBusy = false;
 /** When false, ignore token writes from in-flight responses after logout. */
 let sessionWritable = true;
+/** In-memory token — avoids AsyncStorage on every API call. */
+let memoryToken = null;
 
 /** AuthContext registers this so expired tokens force a clean sign-in. */
 export function setUnauthorizedHandler(fn) {
@@ -33,12 +35,14 @@ export function setSessionWritable(ok) {
 
 export async function persistToken(token) {
   if (!token || !sessionWritable) return;
-  await AsyncStorage.setItem('token', String(token));
-  setSocketAuthToken(token);
+  memoryToken = String(token);
+  await AsyncStorage.setItem('token', memoryToken);
+  setSocketAuthToken(memoryToken);
 }
 
 export async function clearSessionStorage(extraKeys = []) {
   sessionWritable = false;
+  memoryToken = null;
   const keys = ['token', ...extraKeys];
   try {
     await AsyncStorage.multiRemove(keys);
@@ -48,7 +52,11 @@ export async function clearSessionStorage(extraKeys = []) {
 }
 
 api.interceptors.request.use(async (config) => {
-  const token = await AsyncStorage.getItem('token');
+  let token = memoryToken;
+  if (!token) {
+    token = await AsyncStorage.getItem('token');
+    if (token) memoryToken = token;
+  }
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -86,6 +94,7 @@ api.interceptors.response.use(
       unauthorizedBusy = true;
       try {
         sessionWritable = false;
+        memoryToken = null;
         await AsyncStorage.removeItem('token');
         onUnauthorized?.();
       } catch {

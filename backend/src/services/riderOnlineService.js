@@ -3,6 +3,7 @@ const { subscriptionActive } = require('../utils/helpers');
 const { enforceRiderEligibility, docsReady } = require('./riderEligibilityService');
 const { updateRiderLocation } = require('./riderMatchingService');
 const { GPS_FRESH_MS } = require('../constants/riderPresence');
+const { ensureRiderForceDutyColumn } = require('../utils/ensureRiderForceDutyColumn');
 
 /**
  * Nearby matching requires an active vehicles row. Reactivate or create one
@@ -106,23 +107,43 @@ async function releaseStuckOffers(riderId) {
 }
 
 /**
- * Put a verified rider on duty when eligible (subscription + documents).
- * Admin `forced` skips doc gates and restores a short trial if the sub expired
- * so Put On duty sticks (suspendExpiredRiders would otherwise kick them offline).
+ * Put a rider On duty when eligible (verified + subscription + documents),
+ * or when admin uses Put On duty (`forced`) — works even before verification.
+ * Forced also restores a short trial if the sub expired so duty sticks.
  */
 async function tryAutoOnlineRider(riderId, { lat, lng, io, requireGps = false, forced = false } = {}) {
+  await ensureRiderForceDutyColumn();
   const [rider] = await query('SELECT * FROM riders WHERE id = ?', [riderId]);
   if (!rider) return { ok: false, reason: 'Rider not found' };
 
-  if (!rider.is_verified) {
+  const forceDuty = Number(rider.admin_force_duty) === 1;
+
+  if (!forced && !rider.is_verified && !forceDuty) {
     return {
       ok: false,
-      reason: 'Rider must be verified before going On duty',
+      reason: 'Rider must be verified before going On duty (or admin Put On duty)',
       rider,
     };
   }
 
   if (forced) {
+    // Admin force-duty: allowed before verify; skip doc completeness.
+    try {
+      await query(
+        `UPDATE riders
+         SET admin_force_duty = 1,
+             verification_note = COALESCE(
+               NULLIF(TRIM(verification_note), ''),
+               'Admin Put On duty before full verification'
+             )
+         WHERE id = ?`,
+        [riderId]
+      );
+      rider.admin_force_duty = 1;
+    } catch {
+      /* column missing — nearby may still need verified; best-effort */
+    }
+
     if (!subscriptionActive(rider.subscription_expires_at)) {
       const trialEnd = new Date();
       trialEnd.setDate(trialEnd.getDate() + 14);
@@ -165,7 +186,8 @@ async function tryAutoOnlineRider(riderId, { lat, lng, io, requireGps = false, f
     if (!vehicle || !String(vehicle.plate_number || '').trim()) {
       return { ok: false, reason: 'Plate number required', rider };
     }
-    if (!docsReady(rider, vehicle)) {
+    // Force-duty riders may still be incomplete; verified riders need full docs
+    if (!forceDuty && !docsReady(rider, vehicle)) {
       return { ok: false, reason: 'Documents incomplete', rider };
     }
 

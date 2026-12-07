@@ -59,7 +59,8 @@ export function AuthProvider({ children }) {
         if (!stored) return;
         if (gen !== sessionGenRef.current) return;
         setSessionWritable(true);
-        setSocketAuthToken(stored);
+        await persistToken(stored);
+        if (gen !== sessionGenRef.current) return;
         setToken(stored);
         const { data } = await authApi.me();
         if (gen !== sessionGenRef.current) return;

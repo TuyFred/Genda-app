@@ -18,11 +18,40 @@ import {
 } from '../utils/openLinks';
 import { elevation } from '../utils/platformStyles';
 
-const ICONS = [
-  { key: 'wa', icon: 'whatsapp', color: '#25D366', brand: true, onPress: () => openWhatsAppSupport() },
-  { key: 'ig', icon: 'instagram', color: '#E1306C', brand: true, onPress: () => openInstagram() },
-  { key: 'mail', icon: 'envelope', color: '#EA4335', onPress: () => openSupportGmail() },
-  { key: 'x', icon: 'twitter', color: '#111111', brand: true, onPress: () => openX() },
+/** Side social FAB — brand icons customers recognize. */
+const ACTIONS = [
+  {
+    key: 'wa',
+    icon: 'whatsapp',
+    brand: true,
+    color: '#25D366',
+    label: 'WhatsApp',
+    onPress: () => openWhatsAppSupport(),
+  },
+  {
+    key: 'ig',
+    icon: 'instagram',
+    brand: true,
+    color: '#E1306C',
+    label: 'Instagram',
+    onPress: () => openInstagram(),
+  },
+  {
+    key: 'x',
+    icon: 'twitter',
+    brand: true,
+    color: '#1DA1F2',
+    label: 'X / Twitter',
+    onPress: () => openX(),
+  },
+  {
+    key: 'mail',
+    icon: 'envelope',
+    brand: false,
+    color: '#EA4335',
+    label: 'Email',
+    onPress: () => openSupportGmail(),
+  },
 ];
 
 export default function SocialFab() {
@@ -45,17 +74,17 @@ export default function SocialFab() {
     <View
       style={[
         styles.wrap,
-        { bottom: Math.max(insets.bottom, 12) + 72, pointerEvents: 'box-none' },
+        { bottom: Math.max(insets.bottom, 10) + 58, pointerEvents: 'box-none' },
       ]}
     >
-      {open && <Pressable style={styles.dismiss} onPress={toggle} />}
+      {open ? <Pressable style={styles.dismiss} onPress={toggle} /> : null}
 
-      {ICONS.map((item, i) => {
+      {ACTIONS.map((item, i) => {
         const translateY = anim.interpolate({
           inputRange: [0, 1],
           outputRange: [0, -(i + 1) * 58],
         });
-        const scale = anim.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] });
+        const scale = anim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] });
 
         return (
           <Animated.View
@@ -76,8 +105,14 @@ export default function SocialFab() {
                 toggle();
               }}
               activeOpacity={0.85}
+              accessibilityLabel={item.label}
             >
-              <FontAwesome5 name={item.icon} size={18} color="#fff" {...(item.brand ? { brand: true } : {})} />
+              <FontAwesome5
+                name={item.icon}
+                size={20}
+                color="#fff"
+                {...(item.brand ? { brand: true } : { solid: true })}
+              />
             </TouchableOpacity>
           </Animated.View>
         );
@@ -87,16 +122,22 @@ export default function SocialFab() {
         style={[styles.fab, open && styles.fabOpen]}
         onPress={toggle}
         activeOpacity={0.9}
+        accessibilityLabel="Social media"
       >
-        <FontAwesome5 name={open ? 'times' : 'share-alt'} size={18} color="#fff" />
+        <FontAwesome5
+          name={open ? 'times' : 'share-alt'}
+          size={open ? 18 : 22}
+          color="#fff"
+          solid
+        />
       </TouchableOpacity>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', right: 18, alignItems: 'center', zIndex: 50 },
-  dismiss: { position: 'absolute', width: 140, height: 420, bottom: 0, right: -30 },
+  wrap: { position: 'absolute', right: 16, alignItems: 'center', zIndex: 60 },
+  dismiss: { position: 'absolute', width: 120, height: 360, bottom: 0, right: -36 },
   iconWrap: { position: 'absolute', bottom: 0, right: 4 },
   iconBtn: {
     width: 48,
@@ -110,7 +151,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.cta,
     alignItems: 'center',
     justifyContent: 'center',
     ...elevation(8),

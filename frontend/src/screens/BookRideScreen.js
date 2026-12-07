@@ -12,6 +12,7 @@ import {
   Keyboard,
   Platform,
   useWindowDimensions,
+  Linking,
 } from 'react-native';
 import MapView, { Marker, Polyline } from '../components/MapView';
 import PoiLayer from '../components/PoiLayer';
@@ -29,17 +30,27 @@ import { RWANDA_OVERVIEW, STREET_DELTA } from '../constants/theme';
 import { useWebLayout } from '../hooks/useWebLayout';
 import { useLanguage } from '../context/LanguageContext';
 import { autocompletePlaces, resolvePlace, reverseGeocodeCoords, reverseGeocodeDetails } from '../utils/places';
-import { getPhoneGps, watchPhoneGps, coordFromMapEvent, regionFromCoords } from '../utils/gps';
+import {
+  ensurePhoneGps,
+  getPhoneGps,
+  watchPhoneGps,
+  coordFromMapEvent,
+  regionFromCoords,
+} from '../utils/gps';
 import { minutesFromSeconds } from '../utils/eta';
 import { useAuth } from '../context/AuthContext';
 import { formatPlaceLabel } from '../utils/placeAddress';
 import LocationChip from '../components/LocationChip';
 import TripRoutePopup from '../components/TripRoutePopup';
-import { FARE_BASE, FARE_RATE_PER_KM, previewFare } from '../utils/fare';
+import { FARE_BASE, FARE_RATE_PER_KM, haversineKm, resolvePassengerFare } from '../utils/fare';
+import { hapticError, hapticMedium, hapticSuccess } from '../ui';
 import { fetchMotoRoute } from '../utils/roadLine';
 
 const BOOK_GREEN = '#16A34A';
+const ROUTE_BLUE = '#2563EB';
+const PICKUP_BLUE = '#2563EB';
 const DROP_RED = '#EF4444';
+const MOTO_AMBER = '#EAB308';
 
 const animateRegion = (mapRef, region) => {
   if (mapRef.current?.animateToRegion) mapRef.current.animateToRegion(region);
@@ -221,12 +232,27 @@ export default function BookRideScreen({ navigation, route }) {
     setPreviewRider(r);
   };
 
+  const promptEnableGps = () => {
+    Alert.alert(t('allowGpsTitle'), t('gpsDeniedBody'), [
+      { text: t('openGpsSettings'), onPress: () => Linking.openSettings?.().catch(() => {}) },
+      { text: t('enableGpsCta'), onPress: () => detectMyLocation() },
+      { text: 'OK', style: 'cancel' },
+    ]);
+  };
+
   const detectMyLocation = async () => {
     setDetecting(true);
     try {
+      const gate = await ensurePhoneGps();
+      if (!gate.ok) {
+        setGpsReady(false);
+        promptEnableGps();
+        return;
+      }
       const gps = await getPhoneGps();
       if (!gps.ok || !gps.coords) {
-        Alert.alert(t('allowGpsTitle'), t('locationNeeded'));
+        setGpsReady(false);
+        promptEnableGps();
         return;
       }
       setGpsReady(true);
@@ -237,9 +263,15 @@ export default function BookRideScreen({ navigation, route }) {
       // Don't block booking on slow geocode — pin first, label later
       setPickupAddress(t('yourLiveLocation'));
       setPickupPlace({ name: t('yourLiveLocation'), label: t('yourLiveLocation') });
-      animateRegion(mapRef, { ...gps.coords, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA });
+      animateRegion(mapRef, {
+        ...gps.coords,
+        latitudeDelta: STREET_DELTA,
+        longitudeDelta: STREET_DELTA,
+      });
       if (dropRef.current) {
         planMotoTrip(gps.coords, dropRef.current);
+      } else {
+        setPicking('drop');
       }
       reverseGeocodeDetails(gps.coords.latitude, gps.coords.longitude)
         .then((details) => {
@@ -275,26 +307,39 @@ export default function BookRideScreen({ navigation, route }) {
     const gen = (routeGen.current += 1);
     setLoading(true);
     setEstimate(null);
-    setRoadFare(null);
     setTravelSeconds(null);
     setRouteCoords([]);
-    let priced = false;
+    // Instant passenger fare (same market formula as packages feel snappy)
+    const quickKm = haversineKm(from, to);
+    if (quickKm > 0) {
+      setRoadFare(
+        resolvePassengerFare({
+          km: quickKm,
+          perKm: FARE_RATE_PER_KM,
+          baseFare: FARE_BASE,
+        })
+      );
+    } else {
+      setRoadFare(null);
+    }
+    let priced = quickKm > 0;
     try {
       const road = await fetchMotoRoute(from, to);
       if (gen !== routeGen.current) return;
       if (road?.polyline?.length > 1) {
         setRouteCoords(road.polyline);
         fitCoords(mapRef, road.polyline, {
-          edgePadding: { top: 90, right: 36, bottom: 300, left: 36 },
+          edgePadding: { top: 120, right: 40, bottom: 360, left: 40 },
           animated: true,
         });
         setTravelSeconds(road.durationSeconds);
-        setRoadFare({
-          km: road.distanceKm,
-          price: previewFare(road.distanceKm),
-          perKm: FARE_RATE_PER_KM,
-          baseFare: FARE_BASE,
-        });
+        setRoadFare(
+          resolvePassengerFare({
+            km: road.distanceKm,
+            perKm: FARE_RATE_PER_KM,
+            baseFare: FARE_BASE,
+          })
+        );
         priced = true;
         setPickupManual(true);
         pickupManualRef.current = true;
@@ -324,26 +369,20 @@ export default function BookRideScreen({ navigation, route }) {
           animated: true,
         });
       }
-      // Prefer live server fare (admin base + per km)
-      if (data.data?.estimatedPrice != null || data.data?.distanceKm) {
+      // Passenger fare: fair Rwanda rate (500 + 130/km → 7.4 km ≈ 1,460 RWF)
+      if (data.data?.estimatedPrice != null || data.data?.distanceKm || road?.distanceKm) {
         const km = Number(data.data.roadDistanceKm || data.data.distanceKm || road?.distanceKm || 0);
-        setTravelSeconds(data.data.etaSeconds || null);
-        const serverPrice = data.data.estimatedPrice ?? data.data.fare_to_pay_rider;
-        setRoadFare({
-          km,
-          price:
-            serverPrice != null
-              ? Number(serverPrice)
-              : previewFare(
-                  km,
-                  data.data.perKm,
-                  data.data.minimumFare,
-                  data.data.maxFare,
-                  data.data.baseFare
-                ),
-          perKm: Number(data.data.perKm ?? FARE_RATE_PER_KM),
-          baseFare: Number(data.data.baseFare ?? FARE_BASE),
-        });
+        setTravelSeconds(data.data.etaSeconds || road?.durationSeconds || null);
+        setRoadFare(
+          resolvePassengerFare({
+            km,
+            perKm: data.data?.perKm,
+            baseFare: data.data?.baseFare,
+            minimumFare: data.data?.minimumFare,
+            maxFare: data.data?.maxFare,
+            serverPrice: data.data?.estimatedPrice ?? data.data?.fare_to_pay_rider,
+          })
+        );
         priced = true;
       }
     } catch (err) {
@@ -419,8 +458,15 @@ export default function BookRideScreen({ navigation, route }) {
   const onMapPress = (e) => {
     if (skipMapPress.current) return;
     const coords = coordFromMapEvent(e);
+    if (!coords) return;
     const name = e?.nativeEvent?.name;
-    applyMapPoint(coords, 'drop', { name });
+    // Auto-pin: first tap fills pickup if missing, otherwise active field (usually destination)
+    const mode = !pickupRef.current ? 'pickup' : pickingRef.current || 'drop';
+    applyMapPoint(coords, mode, { name });
+    if (mode === 'drop') {
+      setSearchOpen(false);
+      setPicking('drop');
+    }
   };
 
   const onTypePlace = (field, text) => {
@@ -558,6 +604,7 @@ export default function BookRideScreen({ navigation, route }) {
     }
     bookLock.current = true;
     setBooking(true);
+    hapticMedium();
     try {
       const payload = {
         pickup_lat: pickup.latitude,
@@ -575,9 +622,11 @@ export default function BookRideScreen({ navigation, route }) {
       const { data } = await rideApi.book(payload);
       const rideId = data?.data?.ride?.id;
       if (!rideId) {
+        hapticError();
         Alert.alert(t('error'), localizedError(t, data?.message || t('error')));
         return;
       }
+      hapticSuccess();
       // Waiting-for-approval screen (green) — matches mockup
       navigation.replace('TrackRide', { rideId });
     } catch (err) {
@@ -653,11 +702,12 @@ export default function BookRideScreen({ navigation, route }) {
       : RWANDA_OVERVIEW;
 
   const searching = suggestions.length > 0;
+  // Keep sheet compact so the map stays clearly visible (mockup-style)
   const sheetH = isDesktop
     ? undefined
-    : Math.max(
-        previewRider ? 380 : searching ? 260 : 280,
-        Math.round(winH * (previewRider ? 0.5 : searching ? 0.34 : 0.38))
+    : Math.min(
+        previewRider ? Math.round(winH * 0.52) : searching ? Math.round(winH * 0.34) : Math.round(winH * 0.36),
+        previewRider ? 420 : searching ? 300 : 320
       );
 
   const searchCard = (
@@ -823,7 +873,7 @@ export default function BookRideScreen({ navigation, route }) {
       <View style={[styles.mapPane, isDesktop && styles.mapPaneDesktop]}>
         <MapView
           ref={mapRef}
-          style={StyleSheet.absoluteFill}
+          style={styles.mapFill}
           initialRegion={mapRegion}
           onPress={onMapPress}
           onLongPress={onMapPress}
@@ -839,16 +889,22 @@ export default function BookRideScreen({ navigation, route }) {
               setSelectedPlace(p);
             }}
           />
-          {pickup && pickupManual ? (
-            <Marker coordinate={pickup} title={t('pickup')} pinColor={BOOK_GREEN} kind="pickup" label="A" />
+          {pickup ? (
+            <Marker
+              coordinate={pickup}
+              title={t('pickup')}
+              pinColor={PICKUP_BLUE}
+              kind="pickup"
+              label="A"
+            />
           ) : null}
-          {drop && (
+          {drop ? (
             <Marker coordinate={drop} title={t('destination')} pinColor={DROP_RED} kind="drop" label="B" />
-          )}
+          ) : null}
           {routeCoords.length > 1 ? (
             <>
-                    <Polyline coordinates={routeCoords} strokeColor="#ffffff" strokeWidth={12} />
-                    <Polyline coordinates={routeCoords} strokeColor={BOOK_GREEN} strokeWidth={7} />
+              <Polyline coordinates={routeCoords} strokeColor="#ffffff" strokeWidth={12} />
+              <Polyline coordinates={routeCoords} strokeColor={ROUTE_BLUE} strokeWidth={7} />
             </>
           ) : null}
           {liveRiders
@@ -866,7 +922,7 @@ export default function BookRideScreen({ navigation, route }) {
                 }}
                 title={r.full_name}
                 description={`★ ${Number(r.rating_avg || 0).toFixed(1)} · ${r.plate_number || ''}`}
-                pinColor={selectedRider?.rider_id === r.rider_id ? BOOK_GREEN : '#22C55E'}
+                pinColor={selectedRider?.rider_id === r.rider_id ? BOOK_GREEN : MOTO_AMBER}
                 kind="rider"
                 label="▶"
                 tracksViewChanges={false}
@@ -890,32 +946,40 @@ export default function BookRideScreen({ navigation, route }) {
                 <FontAwesome5 name="arrow-left" size={14} color={Colors.onSurface} />
               </TouchableOpacity>
               <Text style={styles.greetText} numberOfLines={1}>
-                {greet}
+                {t('whereGoing')}
               </Text>
-              <TouchableOpacity
-                style={styles.backChip}
-                onPress={() => {
-                  if (searchOpen) {
-                    Keyboard.dismiss();
-                    setSuggestions([]);
-                  }
-                  setSearchOpen((v) => !v);
-                }}
-                activeOpacity={0.88}
-                accessibilityLabel={searchOpen ? t('hideDestination') : t('showDestination')}
-              >
-                <FontAwesome5
-                  name={searchOpen ? 'eye-slash' : 'search-location'}
-                  size={13}
-                  color={BOOK_GREEN}
-                />
-              </TouchableOpacity>
+              {roadFare ? (
+                <View style={styles.liveChip}>
+                  <Text style={styles.liveChipText}>LIVE</Text>
+                </View>
+              ) : (
+                <View style={{ width: 40 }} />
+              )}
             </View>
             {searchOpen ? searchCard : collapsedTrip}
             {!gpsReady ? (
-              <View style={styles.gpsWait}>
-                <ActivityIndicator color="#fff" size="small" />
-                <Text style={styles.gpsWaitText}>{t('waitingGps')}</Text>
+              <TouchableOpacity
+                style={styles.gpsWait}
+                onPress={detectMyLocation}
+                activeOpacity={0.88}
+                disabled={detecting}
+              >
+                {detecting ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <FontAwesome5 name="location-arrow" size={12} color="#fff" />
+                )}
+                <Text style={styles.gpsWaitText}>
+                  {detecting ? t('waitingGps') : t('enableGpsBanner')}
+                </Text>
+                {!detecting ? (
+                  <Text style={styles.gpsWaitCta}>{t('enableGpsCta')}</Text>
+                ) : null}
+              </TouchableOpacity>
+            ) : picking === 'drop' && !drop ? (
+              <View style={styles.mapHint}>
+                <FontAwesome5 name="hand-pointer" size={11} color={Colors.onSurface} />
+                <Text style={styles.mapHintText}>{t('tapMapSetDestination')}</Text>
               </View>
             ) : null}
             {mapPoi ? (
@@ -923,12 +987,32 @@ export default function BookRideScreen({ navigation, route }) {
                 place={mapPoi}
                 t={t}
                 onClose={() => setMapPoi(null)}
+                onPickup={() => {
+                  const coords = {
+                    latitude: Number(mapPoi.latitude),
+                    longitude: Number(mapPoi.longitude),
+                  };
+                  setPickup(coords);
+                  setPickupAddress(mapPoi.label || mapPoi.name);
+                  setPickupPlace(mapPoi);
+                  setPickupManual(true);
+                  setMapPoi(null);
+                  setSearchOpen(false);
+                  setPicking('drop');
+                }}
                 onGo={() => {
-                  setDrop({ latitude: Number(mapPoi.latitude), longitude: Number(mapPoi.longitude) });
+                  const coords = {
+                    latitude: Number(mapPoi.latitude),
+                    longitude: Number(mapPoi.longitude),
+                  };
+                  setDrop(coords);
                   setDropAddress(mapPoi.label || mapPoi.name);
                   setDropPlace(mapPoi);
                   setMapPoi(null);
                   setSearchOpen(false);
+                  if (pickup) {
+                    planMotoTrip(pickup, coords);
+                  }
                 }}
               />
             ) : null}
@@ -942,21 +1026,54 @@ export default function BookRideScreen({ navigation, route }) {
         ) : (
           <View style={[styles.mapChrome, { top: insets.top + 8, pointerEvents: 'box-none' }]}>
             {!gpsReady ? (
-              <View style={styles.gpsWait}>
-                <ActivityIndicator color="#fff" size="small" />
-                <Text style={styles.gpsWaitText}>{t('waitingGps')}</Text>
-              </View>
+              <TouchableOpacity
+                style={styles.gpsWait}
+                onPress={detectMyLocation}
+                activeOpacity={0.88}
+                disabled={detecting}
+              >
+                {detecting ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <FontAwesome5 name="location-arrow" size={12} color="#fff" />
+                )}
+                <Text style={styles.gpsWaitText}>
+                  {detecting ? t('waitingGps') : t('enableGpsBanner')}
+                </Text>
+                {!detecting ? (
+                  <Text style={styles.gpsWaitCta}>{t('enableGpsCta')}</Text>
+                ) : null}
+              </TouchableOpacity>
             ) : null}
             {mapPoi ? (
               <PlaceDetailsCard
                 place={mapPoi}
                 t={t}
                 onClose={() => setMapPoi(null)}
+                onPickup={() => {
+                  const coords = {
+                    latitude: Number(mapPoi.latitude),
+                    longitude: Number(mapPoi.longitude),
+                  };
+                  setPickup(coords);
+                  setPickupAddress(mapPoi.label || mapPoi.name);
+                  setPickupPlace(mapPoi);
+                  setPickupManual(true);
+                  setMapPoi(null);
+                  setPicking('drop');
+                }}
                 onGo={() => {
-                  setDrop({ latitude: Number(mapPoi.latitude), longitude: Number(mapPoi.longitude) });
+                  const coords = {
+                    latitude: Number(mapPoi.latitude),
+                    longitude: Number(mapPoi.longitude),
+                  };
+                  setDrop(coords);
                   setDropAddress(mapPoi.label || mapPoi.name);
                   setDropPlace(mapPoi);
                   setMapPoi(null);
+                  if (pickup) {
+                    planMotoTrip(pickup, coords);
+                  }
                 }}
               />
             ) : pickupPlace || dropPlace ? (
@@ -964,10 +1081,22 @@ export default function BookRideScreen({ navigation, route }) {
             ) : selectedPlace ? (
               <LocationChip place={selectedPlace} onClose={() => setSelectedPlace(null)} />
             ) : null}
-            {showLiveMinutes ? (
+            {showLiveMinutes && !roadFare ? (
               <View style={styles.etaBanner}>
                 <Text style={styles.etaBannerMin}>{liveMinutes}</Text>
                 <Text style={styles.etaBannerLabel}>{t('minutesFromYouShort')}</Text>
+              </View>
+            ) : null}
+            {roadFare ? (
+              <View style={styles.mapStatRow}>
+                <View style={styles.mapStatChip}>
+                  <FontAwesome5 name="clock" size={13} color="#fff" solid />
+                  <Text style={styles.mapStatText}>{liveMinutes} min</Text>
+                </View>
+                <View style={styles.mapStatChip}>
+                  <FontAwesome5 name="route" size={13} color="#fff" solid />
+                  <Text style={styles.mapStatText}>{fareKm ? `${fareKm} km` : '—'}</Text>
+                </View>
               </View>
             ) : null}
           </View>
@@ -976,19 +1105,23 @@ export default function BookRideScreen({ navigation, route }) {
         <TouchableOpacity
           style={[
             styles.gpsBtn,
-            isDesktop ? styles.gpsBtnDesktop : { bottom: (sheetH || 300) + 14 },
+            !gpsReady && styles.gpsBtnNeed,
+            isDesktop ? styles.gpsBtnDesktop : { bottom: roadFare ? 72 : 16 },
           ]}
           onPress={() => {
             detectMyLocation();
-            const region = regionFromCoords(myLoc || pickup, STREET_DELTA);
-            if (region) animateRegion(mapRef, region);
           }}
           disabled={detecting}
+          accessibilityLabel={gpsReady ? t('trackingMyGps') : t('enableGpsCta')}
         >
           {detecting ? (
-            <ActivityIndicator color={BOOK_GREEN} />
+            <ActivityIndicator color={gpsReady ? Colors.primary : '#fff'} />
           ) : (
-            <FontAwesome5 name="crosshairs" size={16} color={BOOK_GREEN} />
+            <FontAwesome5
+              name="crosshairs"
+              size={16}
+              color={gpsReady ? Colors.primary : '#fff'}
+            />
           )}
         </TouchableOpacity>
       </View>
@@ -1034,28 +1167,56 @@ export default function BookRideScreen({ navigation, route }) {
             />
           ) : (
             <>
-              <View style={styles.sheetHead}>
-                <Text style={styles.sheetTitle}>{t('nearbyRidersTitle')}</Text>
-                {liveRiders.length > 1 ? (
-                  <TouchableOpacity onPress={resolveTypedDestination}>
-                    <Text style={styles.seeAll}>{t('seeAll')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
+              {(pickupAddress || dropAddress) ? (
+                <View style={styles.tripSummary}>
+                  <View style={styles.tripLine}>
+                    <View style={[styles.tripDot, { backgroundColor: PICKUP_BLUE }]} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.tripValue} numberOfLines={1}>
+                        {pickupAddress || t('yourLiveLocation')}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.tripConnector} />
+                  <View style={styles.tripLine}>
+                    <View style={[styles.tripDot, { backgroundColor: DROP_RED }]} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.tripValue} numberOfLines={1}>
+                        {dropAddress || t('destinationPlaceholder')}
+                      </Text>
+                    </View>
+                  </View>
+                  {roadFare ? (
+                    <View style={styles.motoFareBlock}>
+                      <View style={styles.motoFareRow}>
+                        <View style={styles.motoFareLeft}>
+                          <FontAwesome5 name="motorcycle" size={16} color={Colors.onSurface} solid />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.motoFareTitle}>{t('ordinaryMoto')}</Text>
+                            <Text style={styles.motoFareMeta}>
+                              {showLiveMinutes ? `${liveMinutes} min` : '—'} ·{' '}
+                              {fareKm ? `${Number(fareKm).toFixed(1)} km` : '—'} · 1
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={styles.motoFarePrice}>
+                          {Number(farePrice).toLocaleString()} RWF
+                        </Text>
+                      </View>
+                      <Text style={styles.motoFareHint}>{t('passengerFareHint')}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
 
-              {roadFare ? (
-                <View style={styles.fareChip}>
-                  <Text style={styles.fareChipLabel}>{t('estimatedFare')}</Text>
-                  <Text style={styles.fareChipVal}>{Number(farePrice).toLocaleString()} RWF</Text>
-                  <Text style={styles.fareChipMeta}>
-                    {fareKm} km · {t('paymentCash')}
-                    {showLiveMinutes ? ` · ${liveMinutes} min` : ''}
-                  </Text>
+              {roadFare && liveRiders.length > 0 ? (
+                <View style={styles.sheetHead}>
+                  <Text style={styles.sheetTitle}>{t('nearbyRidersTitle')}</Text>
                 </View>
               ) : null}
 
               {liveRiders.length > 0 ? (
-                liveRiders.slice(0, 8).map((r) => (
+                liveRiders.slice(0, 4).map((r) => (
                   <NearbyRiderCard
                     key={r.rider_id}
                     rider={r}
@@ -1090,22 +1251,19 @@ export default function BookRideScreen({ navigation, route }) {
               </TouchableOpacity>
             ) : (
               <TouchableOpacity
-                style={[
-                  styles.primaryBtn,
-                  !(previewRider || selectedRider) && { opacity: 0.55 },
-                ]}
+                style={styles.primaryBtn}
                 onPress={() => {
-                  if (selectedRider) {
-                    setPreviewRider(selectedRider);
+                  const pick = selectedRider || liveRiders[0];
+                  if (pick) {
+                    setSelectedRider(pick);
+                    setPreviewRider(pick);
                   } else {
                     Alert.alert(t('book'), t('selectRiderFirst'));
                   }
                 }}
-                disabled={!(previewRider || selectedRider)}
+                disabled={!selectedRider && !liveRiders[0]}
               >
-                <Text style={styles.primaryBtnText}>
-                  {selectedRider ? t('requestThisRider').toUpperCase() : t('selectRiderFirstShort')}
-                </Text>
+                <Text style={styles.primaryBtnText}>{t('bookMotoCta')}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -1116,12 +1274,23 @@ export default function BookRideScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#EEF1F4' },
+  root: { flex: 1, backgroundColor: '#D6E4F5' },
   rootDesktop: {
     flexDirection: 'row',
     ...(Platform.OS === 'web' ? { minHeight: '100%' } : null),
   },
-  mapPane: { ...StyleSheet.absoluteFillObject },
+  mapPane: {
+    flex: 1,
+    minHeight: 260,
+    width: '100%',
+    backgroundColor: '#D6E4F5',
+    overflow: 'hidden',
+  },
+  mapFill: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
+  },
   mapPaneDesktop: {
     position: 'relative',
     flex: 1,
@@ -1291,7 +1460,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     borderRadius: 12,
   },
-  fieldActive: { backgroundColor: '#F0FDF4' },
+  fieldActive: { backgroundColor: Colors.primarySoft },
   fieldTextCol: { flex: 1, minWidth: 0 },
   fieldLabel: {
     fontSize: 10,
@@ -1389,14 +1558,35 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(26,29,38,0.78)',
+    backgroundColor: Colors.primary,
     borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     marginBottom: 8,
     marginTop: 6,
+    maxWidth: '94%',
   },
-  gpsWaitText: { color: '#fff', fontWeight: '700', fontSize: 11 },
+  gpsWaitText: { color: '#fff', fontWeight: '700', fontSize: 11, flexShrink: 1 },
+  gpsWaitCta: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: 11,
+    textDecorationLine: 'underline',
+  },
+  mapHint: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  mapHintText: { color: Colors.onSurface, fontWeight: '700', fontSize: 11 },
   gpsBtn: {
     position: 'absolute',
     right: 16,
@@ -1420,6 +1610,10 @@ const styles = StyleSheet.create({
           elevation: 4,
         }),
   },
+  gpsBtnNeed: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primaryDeep,
+  },
   handle: {
     alignSelf: 'center',
     width: 40,
@@ -1429,15 +1623,12 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   sheet: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
     backgroundColor: '#fff',
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     paddingHorizontal: 16,
     paddingTop: 10,
+    zIndex: 8,
     ...(Platform.OS === 'web'
       ? { boxShadow: '0 -8px 32px rgba(12,14,22,0.1)' }
       : {
@@ -1456,16 +1647,97 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 10,
   },
-  sheetTitle: { fontSize: 17, fontWeight: '800', color: Colors.onSurface },
+  sheetTitle: { fontSize: 15, fontWeight: '800', color: Colors.onSurface },
   seeAll: { fontSize: 13, fontWeight: '700', color: BOOK_GREEN },
+  liveChip: {
+    minWidth: 40,
+    paddingHorizontal: 8,
+    height: 28,
+    borderRadius: 999,
+    backgroundColor: '#16A34A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  liveChipText: { color: '#fff', fontWeight: '800', fontSize: 10, letterSpacing: 0.4 },
+  tripSummary: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    gap: 8,
+  },
+  tripLine: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  tripDot: { width: 10, height: 10, borderRadius: 5 },
+  tripConnector: {
+    width: 2,
+    height: 12,
+    marginLeft: 4,
+    backgroundColor: '#CBD5E1',
+    borderRadius: 1,
+  },
+  tripLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: Colors.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+  tripValue: { fontSize: 14, fontWeight: '700', color: Colors.onSurface },
+  motoFareBlock: { marginTop: 8, gap: 6 },
+  motoFareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    backgroundColor: '#F8FBFF',
+  },
+  motoFareLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, paddingRight: 8 },
+  motoFareTitle: { fontSize: 14, fontWeight: '800', color: Colors.onSurface },
+  motoFareMeta: { fontSize: 12, fontWeight: '600', color: Colors.muted, marginTop: 2 },
+  motoFarePrice: { fontSize: 17, fontWeight: '800', color: Colors.onSurface },
+  motoFareHint: { fontSize: 11, fontWeight: '600', color: Colors.muted, lineHeight: 15, paddingHorizontal: 2 },
+  fareBig: {
+    marginTop: 4,
+    fontSize: 20,
+    fontWeight: '800',
+    color: Colors.onSurface,
+  },
+  fareParen: { fontSize: 12, fontWeight: '600', color: Colors.muted },
+  mapStatRow: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 18,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    zIndex: 6,
+    pointerEvents: 'none',
+  },
+  mapStatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(15,23,42,0.88)',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    minWidth: 92,
+  },
+  mapStatText: { color: '#fff', fontWeight: '800', fontSize: 14 },
   fareChip: {
-    backgroundColor: '#F0FDF4',
+    backgroundColor: '#EFF6FF',
     borderRadius: 14,
     paddingVertical: 10,
     paddingHorizontal: 12,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: 'rgba(22,163,74,0.18)',
+    borderColor: 'rgba(37,99,235,0.18)',
   },
   fareChipLabel: { fontSize: 11, fontWeight: '700', color: Colors.muted },
   fareChipVal: { fontSize: 20, fontWeight: '800', color: Colors.onSurface, marginTop: 2 },
@@ -1475,11 +1747,11 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   primaryBtn: {
-    backgroundColor: BOOK_GREEN,
+    backgroundColor: Colors.primary,
     height: 52,
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryBtnText: { color: '#fff', fontWeight: '800', fontSize: 14, letterSpacing: 0.4 },
+  primaryBtnText: { color: '#fff', fontWeight: '800', fontSize: 15, letterSpacing: 0.3 },
 });

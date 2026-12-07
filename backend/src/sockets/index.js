@@ -31,6 +31,9 @@ function initSockets(io) {
     const user = socket.data.user;
     if (user?.id) {
       socket.join(`user:${user.id}`);
+      if (['admin', 'manager'].includes(user.role)) {
+        socket.join('staff');
+      }
       // Auto-join rider room so ride:new is delivered even before client emits join:rider
       if (user.role === 'rider') {
         query('SELECT id, is_online FROM riders WHERE user_id = ?', [user.id])
@@ -152,10 +155,13 @@ function initSockets(io) {
           at: new Date().toISOString(),
         };
 
-        io.emit('rider:location', data);
+        // Privacy: never broadcast live GPS to all sockets.
+        // Trip participants join ride:{id}; staff may join staff room.
         if (rideId) {
           io.to(`ride:${rideId}`).emit('ride:location', data);
+          io.to(`ride:${rideId}`).emit('rider:location', data);
         }
+        io.to('staff').emit('rider:location', data);
       } catch (err) {
         console.error('socket rider:location error', err.message);
       }

@@ -7,15 +7,19 @@ const OSRM = 'https://router.project-osrm.org';
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
 
 const KIND_META = {
-  hospital: { color: '#DC2626', icon: 'plus-square' },
-  pharmacy: { color: '#059669', icon: 'pills' },
-  market: { color: '#EA580C', icon: 'shopping-basket' },
-  church: { color: '#7C3AED', icon: 'church' },
-  mosque: { color: '#0F766E', icon: 'moon' },
-  school: { color: '#2563EB', icon: 'graduation-cap' },
-  fuel: { color: '#64748B', icon: 'gas-pump' },
-  bank: { color: '#1D4ED8', icon: 'university' },
-  police: { color: '#1E3A8A', icon: 'shield-alt' },
+  hospital: { color: '#DC2626', icon: 'plus-square', glyph: 'H+' },
+  pharmacy: { color: '#059669', icon: 'pills', glyph: 'Rx' },
+  market: { color: '#EA580C', icon: 'shopping-basket', glyph: 'Mk' },
+  church: { color: '#7C3AED', icon: 'church', glyph: '†' },
+  mosque: { color: '#0F766E', icon: 'moon', glyph: '☪' },
+  school: { color: '#2563EB', icon: 'graduation-cap', glyph: 'Sc' },
+  fuel: { color: '#64748B', icon: 'gas-pump', glyph: '⛽' },
+  bank: { color: '#1D4ED8', icon: 'university', glyph: 'Bk' },
+  police: { color: '#1E3A8A', icon: 'shield-alt', glyph: 'P' },
+  airport: { color: '#0EA5E9', icon: 'plane', glyph: '✈' },
+  hotel: { color: '#DB2777', icon: 'bed', glyph: 'Ht' },
+  bus: { color: '#CA8A04', icon: 'bus', glyph: 'Bus' },
+  restaurant: { color: '#EA580C', icon: 'utensils', glyph: 'Fd' },
 };
 
 function uniqueBits(parts) {
@@ -76,24 +80,39 @@ function classifyPoi(tags = {}) {
   const amenity = String(tags.amenity || '').toLowerCase();
   const shop = String(tags.shop || '').toLowerCase();
   const religion = String(tags.religion || '').toLowerCase();
+  const aeroway = String(tags.aeroway || '').toLowerCase();
+  const tourism = String(tags.tourism || '').toLowerCase();
+  const railway = String(tags.railway || '').toLowerCase();
+  const highway = String(tags.highway || '').toLowerCase();
+
+  if (aeroway === 'aerodrome' || aeroway === 'terminal' || amenity === 'airport') return 'airport';
   if (['hospital', 'clinic', 'doctors', 'dentist'].includes(amenity)) return 'hospital';
   if (amenity === 'pharmacy') return 'pharmacy';
-  if (amenity === 'marketplace' || ['supermarket', 'mall', 'convenience', 'marketplace', 'general'].includes(shop)) {
+  if (
+    amenity === 'marketplace' ||
+    ['supermarket', 'mall', 'convenience', 'marketplace', 'general'].includes(shop)
+  ) {
     return 'market';
   }
   if (amenity === 'place_of_worship') {
     if (religion.includes('muslim') || religion.includes('islam')) return 'mosque';
     return 'church';
   }
-  if (amenity === 'school' || amenity === 'college' || amenity === 'university' || amenity === 'kindergarten') {
-    return 'school';
-  }
+  if (['school', 'college', 'university', 'kindergarten'].includes(amenity)) return 'school';
   if (amenity === 'fuel') return 'fuel';
   if (amenity === 'bank' || amenity === 'atm') return 'bank';
   if (amenity === 'police') return 'police';
+  if (tourism === 'hotel' || tourism === 'guest_house' || tourism === 'motel' || amenity === 'hotel') {
+    return 'hotel';
+  }
+  if (amenity === 'bus_station' || amenity === 'bus_stop' || highway === 'bus_stop' || railway === 'station') {
+    return 'bus';
+  }
+  if (['restaurant', 'fast_food', 'cafe', 'food_court'].includes(amenity)) return 'restaurant';
   return null;
 }
 
+/** Always true — GENDA maps do not need a Google Maps API key (OSM + OSRM + GPS). */
 function hasKey() {
   return true;
 }
@@ -317,16 +336,20 @@ async function reverseGeocode(lat, lng) {
   }
 }
 
-async function nearbyPlaces(lat, lng, radius = 1400) {
+async function nearbyPlaces(lat, lng, radius = 1800) {
   const la = Number(lat);
   const ln = Number(lng);
   if (!Number.isFinite(la) || !Number.isFinite(ln)) return [];
   const query = `[out:json][timeout:18];
 (
-  nwr["amenity"~"^(hospital|clinic|doctors|pharmacy|place_of_worship|marketplace|fuel|school|college|university|bank|police)$"](around:${Number(radius)},${la},${ln});
+  nwr["amenity"~"^(hospital|clinic|doctors|pharmacy|place_of_worship|marketplace|fuel|school|college|university|bank|police|bus_station|restaurant|fast_food|cafe|hotel)$"](around:${Number(radius)},${la},${ln});
   nwr["shop"~"^(supermarket|mall|convenience|marketplace)$"](around:${Number(radius)},${la},${ln});
+  nwr["aeroway"~"^(aerodrome|terminal)$"](around:${Number(radius)},${la},${ln});
+  nwr["tourism"~"^(hotel|guest_house|motel)$"](around:${Number(radius)},${la},${ln});
+  nwr["highway"="bus_stop"](around:${Number(radius)},${la},${ln});
+  nwr["railway"="station"](around:${Number(radius)},${la},${ln});
 );
-out center 40;`;
+out center 50;`;
   try {
     const { data } = await axios.get(OVERPASS, {
       params: { data: query },
@@ -348,7 +371,7 @@ out center 40;`;
       if (seen.has(key)) continue;
       seen.add(key);
       const meta = KIND_META[kind] || KIND_META.market;
-      const parsed = parseRwandaAddress(tags, name);
+      const parsed = parseRwandaAddress({ ...tags, ...parseAddrTags(tags) }, name);
       places.push({
         id: `${el.type || 'n'}-${el.id}`,
         kind,
@@ -357,21 +380,35 @@ out center 40;`;
         longitude,
         color: meta.color,
         icon: meta.icon,
-        street: parsed.street,
-        cell: parsed.cell,
-        sector: parsed.sector,
-        district: parsed.district,
+        glyph: meta.glyph,
+        street: parsed.street || [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' '),
+        cell: parsed.cell || tags['addr:suburb'] || tags['addr:neighbourhood'] || '',
+        sector: parsed.sector || tags['addr:city_district'] || '',
+        district: parsed.district || tags['addr:city'] || tags['addr:county'] || '',
         province: parsed.province,
         summary: parsed.summary || kind,
-        label: parsed.label,
+        label: [name, parsed.street, parsed.cell, parsed.sector, parsed.district]
+          .filter(Boolean)
+          .join(', ') || parsed.label,
       });
-      if (places.length >= 36) break;
+      if (places.length >= 48) break;
     }
     return places;
   } catch (err) {
     console.warn('Overpass nearby', err.message);
     return [];
   }
+}
+
+function parseAddrTags(tags = {}) {
+  return {
+    house_number: tags['addr:housenumber'],
+    road: tags['addr:street'],
+    suburb: tags['addr:suburb'] || tags['addr:neighbourhood'],
+    city_district: tags['addr:city_district'],
+    city: tags['addr:city'],
+    county: tags['addr:county'],
+  };
 }
 
 async function probeKey() {

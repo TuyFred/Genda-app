@@ -35,6 +35,17 @@ export function injectWebStyles() {
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
     }
+    /* GENDA brand cube — GPU-friendly CSS 3D on web */
+    [data-genda-cube="1"] {
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+    [data-genda-cube-face="1"] {
+      transform-style: preserve-3d;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+
     #root {
       display: flex;
       flex-direction: column;

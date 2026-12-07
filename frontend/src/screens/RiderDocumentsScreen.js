@@ -111,12 +111,6 @@ export default function RiderDocumentsScreen({ navigation }) {
       } else if (kind === 'support') {
         if (user?.role === 'rider') await uploadApi.riderDoc(asset, 'support');
         else await uploadApi.support(asset);
-      } else if (kind === 'insurance') {
-        try {
-          await uploadApi.riderDoc(asset, 'insurance');
-        } catch {
-          await uploadApi.riderDoc(asset, 'moto');
-        }
       } else await uploadApi.riderDoc(asset, kind);
       setPendingKind(null);
       setPendingAsset(null);

@@ -107,6 +107,7 @@ function PassengerTabs() {
             tabBarActiveTintColor: Colors.primary,
             tabBarInactiveTintColor: Colors.muted,
             tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
+            lazy: true,
           }}
         >
           <Tab.Screen
@@ -115,6 +116,8 @@ function PassengerTabs() {
             options={{
               title: t('home'),
               tabBarIcon: ({ focused }) => <TabIcon name="home" focused={focused} />,
+              // Home uses its own bottom action strip — hide duplicate tab bar
+              tabBarStyle: { display: 'none', height: 0 },
             }}
           />
           <Tab.Screen
@@ -123,6 +126,7 @@ function PassengerTabs() {
             options={{
               title: t('map'),
               tabBarIcon: ({ focused }) => <TabIcon name="map" focused={focused} />,
+              tabBarStyle,
             }}
           />
           <Tab.Screen
@@ -131,6 +135,7 @@ function PassengerTabs() {
             options={{
               title: t('book'),
               tabBarIcon: ({ focused }) => <TabIcon name="motorcycle" focused={focused} />,
+              tabBarStyle,
             }}
             listeners={({ navigation }) => ({
               tabPress: (e) => {
@@ -145,6 +150,7 @@ function PassengerTabs() {
             options={{
               title: t('rides'),
               tabBarIcon: ({ focused }) => <TabIcon name="clock" focused={focused} />,
+              tabBarStyle,
             }}
           />
           <Tab.Screen
@@ -153,6 +159,7 @@ function PassengerTabs() {
             options={{
               title: t('profile'),
               tabBarIcon: ({ focused }) => <TabIcon name="user" focused={focused} />,
+              tabBarStyle,
             }}
           />
         </Tab.Navigator>
@@ -177,6 +184,7 @@ function RiderTabs() {
             tabBarActiveTintColor: Colors.primary,
             tabBarInactiveTintColor: Colors.muted,
             tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
+            lazy: true,
           }}
         >
           <Tab.Screen
@@ -316,25 +324,48 @@ export default function RootNavigator() {
                 ? 'guest'
                 : 'onboard'
         }
-        screenOptions={{ headerShown: false }}
+        screenOptions={{
+          headerShown: false,
+          animation: 'fade_from_bottom',
+          animationDuration: 280,
+          gestureEnabled: true,
+          contentStyle: { backgroundColor: Colors.background },
+        }}
       >
         {pendingVerify && !user ? (
           <Stack.Screen name="VerifyEmail" component={VerifyEmailScreen} />
         ) : !user ? (
           <>
             {!seenOnboard ? (
-              <Stack.Screen name="Onboarding" component={OnboardingScreen} />
+              <Stack.Screen
+                name="Onboarding"
+                component={OnboardingScreen}
+                options={{ animation: 'fade', animationDuration: 320 }}
+              />
             ) : null}
-            <Stack.Screen name="Landing" component={LandingHomeScreen} />
+            <Stack.Screen
+              name="Landing"
+              component={LandingHomeScreen}
+              options={{ animation: 'fade', animationDuration: 260 }}
+            />
             <Stack.Screen
               name="Login"
               component={LoginScreen}
-              options={{ title: t('login') || 'Sign in' }}
+              options={{
+                title: t('login') || 'Sign in',
+                animation: 'slide_from_right',
+                animationDuration: 280,
+              }}
             />
             <Stack.Screen
               name="Register"
               component={RegisterScreen}
-              options={{ headerShown: false, title: t('createAccount') }}
+              options={{
+                headerShown: false,
+                title: t('createAccount'),
+                animation: 'slide_from_right',
+                animationDuration: 280,
+              }}
             />
             <Stack.Screen name="Support" component={SupportScreen} />
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
@@ -345,6 +376,7 @@ export default function RootNavigator() {
             <Stack.Screen
               name="Main"
               component={user.role === 'rider' ? RiderTabs : PassengerTabs}
+              options={{ animation: 'fade', animationDuration: 240 }}
             />
             <Stack.Screen
               name="BookRide"
@@ -352,6 +384,8 @@ export default function RootNavigator() {
               options={{
                 headerShown: false,
                 title: t('bookAMoto'),
+                animation: 'slide_from_bottom',
+                animationDuration: 300,
               }}
             />
             <Stack.Screen
@@ -360,6 +394,8 @@ export default function RootNavigator() {
               options={{
                 headerShown: false,
                 title: t('liveTracking'),
+                animation: 'fade_from_bottom',
+                animationDuration: 280,
               }}
             />
             <Stack.Screen

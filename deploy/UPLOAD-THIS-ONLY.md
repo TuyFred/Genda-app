@@ -1,25 +1,44 @@
-# Upload for api.gnitafrica.com
+# GENDA API update (cPanel) — upload this only
 
-## Full system (recommended)
+You do **not** need to upload the whole project (`frontend`, Expo, APK, SQL).
 
-**File:** `deploy/genda-cpanel-api.zip`  
-**Or folder:** `deploy/cpanel-upload/`
+Use only:
 
-Upload into the cPanel **Node.js app folder** (the folder that already has `app.js`).  
-Keep live `.env` + `uploads/`. Startup: `app.js` → NPM Install → Restart.
+- Folder: `deploy/cpanel-upload/`
+- Or zip: `deploy/genda-cpanel-api.zip`
 
-Includes **backend + `public/` frontend**. All app data saves in MySQL via `/api`.
+## What to upload
 
-## Frontend only → public folder
+On cPanel File Manager, open the **same folder** where your live Node app already has `app.js`.
 
-**Folder:** `deploy/web-public/`
-
-Upload **all files inside** into the server **`public/`** folder (next to `app.js`).
-
-Already connected to https://api.gnitafrica.com — login, rides, GPS, admin all use the live API/database.
+1. Upload `genda-cpanel-api.zip`
+2. Extract / replace files over that folder
+3. Keep your existing **`.env`** — do **not** replace it
+4. Keep existing **`uploads/`** photos if they are already there
+5. cPanel → Setup Node.js App → **Run NPM Install** (only if package.json changed) → **Restart**
 
 ## Check
 
-- https://api.gnitafrica.com/health → `web_app:true`, `database:up`, version `1.3.2`
-- https://api.gnitafrica.com/ → website
-- https://api.gnitafrica.com/qr → QR for everyone
+Open: https://api.gnitafrica.com/health
+
+You should see:
+
+- `"version":"1.5.6"`
+- `"database":"up"`
+- `"brevo":true`
+
+## Optional env line (cPanel Node.js variables)
+
+```
+BREVO_SENDER_NAME=GENDA
+```
+
+Do not change `BREVO_API_KEY` or database password unless you mean to.
+
+## Do not upload
+
+- `frontend/`
+- `GENDA.apk`
+- `node_modules/`
+- SQL import again
+- a new `.env` that overwrites the live one

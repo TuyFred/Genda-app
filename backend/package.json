@@ -1,6 +1,6 @@
 {
   "name": "kigalimoto-backend",
-  "version": "1.3.3",
+  "version": "1.5.6",
   "description": "GENDA API — moto rides for Rwanda",
   "main": "app.js",
   "engines": {

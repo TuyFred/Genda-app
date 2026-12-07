@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   FlatList,
   useWindowDimensions,
   Platform,
+  Animated,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,8 +17,17 @@ import { Colors, ONBOARD_SLIDES } from '../constants/brand';
 import { useLanguage } from '../context/LanguageContext';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import GendaLogo from '../components/GendaLogo';
+import { GendaButton, hapticSelect } from '../ui';
 
 export const ONBOARD_DONE_KEY = 'genda_onboard_done_v2';
+
+const TOOL_META = {
+  map: { icon: 'map', labelKey: 'onboardToolMap' },
+  gps: { icon: 'location-arrow', labelKey: 'onboardToolGps' },
+  places: { icon: 'map-marker-alt', labelKey: 'onboardToolPlaces' },
+  fare: { icon: 'coins', labelKey: 'onboardToolFare' },
+  live: { icon: 'broadcast-tower', labelKey: 'onboardToolLive' },
+};
 
 export async function markOnboardingDone() {
   try {
@@ -27,12 +37,24 @@ export async function markOnboardingDone() {
   }
 }
 
+function ToolChip({ tool, t }) {
+  const meta = TOOL_META[tool];
+  if (!meta) return null;
+  return (
+    <View style={styles.toolChip}>
+      <FontAwesome5 name={meta.icon} size={11} color={Colors.primary} solid />
+      <Text style={styles.toolChipText}>{t(meta.labelKey)}</Text>
+    </View>
+  );
+}
+
 export default function OnboardingScreen({ navigation }) {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const listRef = useRef(null);
   const [index, setIndex] = useState(0);
+  const fade = useRef(new Animated.Value(1)).current;
 
   const finish = async (mode) => {
     await markOnboardingDone();
@@ -43,15 +65,23 @@ export default function OnboardingScreen({ navigation }) {
     navigation.replace('Landing');
   };
 
+  const goTo = (next) => {
+    Animated.sequence([
+      Animated.timing(fade, { toValue: 0.55, duration: 120, useNativeDriver: true }),
+      Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: true }),
+    ]).start();
+    setIndex(next);
+    try {
+      listRef.current?.scrollToIndex({ index: next, animated: true });
+    } catch {
+      /* ignore */
+    }
+  };
+
   const onPrimary = async () => {
+    hapticSelect();
     if (index < ONBOARD_SLIDES.length - 1) {
-      const next = index + 1;
-      setIndex(next);
-      try {
-        listRef.current?.scrollToIndex({ index: next, animated: true });
-      } catch {
-        /* ignore */
-      }
+      goTo(index + 1);
       return;
     }
     await finish('register');
@@ -60,6 +90,7 @@ export default function OnboardingScreen({ navigation }) {
   const slide = ONBOARD_SLIDES[index];
   const isLast = index === ONBOARD_SLIDES.length - 1;
   const ctaLabel = t(slide.ctaKey || (isLast ? 'createAccount' : 'getStarted'));
+  const tools = useMemo(() => slide.tools || [], [slide]);
 
   return (
     <View style={styles.root}>
@@ -78,49 +109,106 @@ export default function OnboardingScreen({ navigation }) {
         renderItem={({ item }) => (
           <View style={{ width, height }}>
             <Image source={item.image} style={StyleSheet.absoluteFill} resizeMode="cover" />
-            <View style={styles.scrim} />
+            <View style={styles.scrimTop} />
+            <View style={styles.scrimBottom} />
+
             {item.kind === 'hero' ? (
-              <View style={[styles.heroCopy, { paddingTop: insets.top + 48 }]}>
-                <GendaLogo size={72} style={styles.logoMark} />
-                <Text style={styles.brand}>{t('appName')}</Text>
-                <Text style={styles.tagline}>{t('tagline')}</Text>
-              </View>
+              <Animated.View
+                style={[
+                  styles.heroBlock,
+                  { paddingTop: insets.top + 36, opacity: fade },
+                ]}
+              >
+                <GendaLogo size={64} style={styles.logoMark} />
+                <Text style={styles.brandHero}>{t('appName')}</Text>
+                <Text style={styles.taglineHero}>{t('tagline')}</Text>
+                <Text style={styles.heroSupport}>
+                  {t('safeVerifiedRiders') || 'Safe. Fast. Nearby across Kigali.'}
+                </Text>
+              </Animated.View>
             ) : (
-              <View style={[styles.copyCard, { bottom: insets.bottom + 120 }]}>
+              <Animated.View
+                style={[
+                  styles.copyBlock,
+                  { bottom: insets.bottom + 168, opacity: fade },
+                ]}
+              >
                 <Text style={styles.copyTitle}>{t(item.titleKey)}</Text>
                 <Text style={styles.copySub}>{t(item.subtitleKey)}</Text>
-              </View>
+              </Animated.View>
             )}
           </View>
         )}
       />
 
-      <View style={[styles.chrome, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
+      <View style={[styles.chrome, { paddingBottom: Math.max(insets.bottom, 14) + 6 }]}>
+        {tools.length ? (
+          <View style={styles.toolsRow}>
+            {tools.map((tool) => (
+              <ToolChip key={tool} tool={tool} t={t} />
+            ))}
+          </View>
+        ) : null}
+
         <LanguageSwitcher variant="compact" style={styles.lang} />
+
         <View style={styles.dots}>
           {ONBOARD_SLIDES.map((s, i) => (
             <View key={s.id} style={[styles.dot, i === index && styles.dotOn]} />
           ))}
         </View>
-        <TouchableOpacity style={styles.cta} onPress={onPrimary} activeOpacity={0.9}>
-          <Text style={styles.ctaText}>{ctaLabel}</Text>
-          <FontAwesome5 name="arrow-right" size={13} color={Colors.onCta} solid />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.skip} onPress={() => finish('landing')} hitSlop={10}>
-          <Text style={styles.skipText}>{t('skip')}</Text>
-        </TouchableOpacity>
+
+        <GendaButton
+          title={ctaLabel}
+          onPress={onPrimary}
+          haptic="medium"
+          style={styles.cta}
+          rightIcon={<FontAwesome5 name="arrow-right" size={13} color={Colors.onCta} solid />}
+        />
+
+        <View style={styles.secondaryRow}>
+          {!isLast ? (
+            <TouchableOpacity
+              onPress={() => {
+                hapticSelect();
+                finish('landing');
+              }}
+              hitSlop={10}
+            >
+              <Text style={styles.skipText}>{t('skip')}</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              onPress={() => {
+                hapticSelect();
+                finish('landing');
+              }}
+              hitSlop={10}
+            >
+              <Text style={styles.skipText}>{t('onboardBrowse')}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#061A45' },
-  scrim: {
+  root: { flex: 1, backgroundColor: '#0B1F3A' },
+  scrimTop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(6, 26, 69, 0.45)',
+    backgroundColor: 'rgba(6, 26, 69, 0.28)',
   },
-  heroCopy: {
+  scrimBottom: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '48%',
+    backgroundColor: 'rgba(6, 26, 69, 0.72)',
+  },
+  heroBlock: {
     alignItems: 'center',
     paddingHorizontal: 28,
   },
@@ -128,49 +216,53 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     borderRadius: 18,
   },
-  brand: {
-    color: '#fff',
+  brandHero: {
+    color: '#FFFFFF',
     fontSize: 42,
     fontWeight: '900',
-    letterSpacing: 1.2,
+    letterSpacing: 2.4,
+    textShadowColor: 'rgba(0,0,0,0.35)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
   },
-  tagline: {
+  taglineHero: {
     marginTop: 8,
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 16,
-    fontWeight: '600',
+    color: 'rgba(255,255,255,0.92)',
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
-  copyCard: {
+  heroSupport: {
+    marginTop: 14,
+    maxWidth: 300,
+    textAlign: 'center',
+    color: 'rgba(232,241,252,0.9)',
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 20,
+  },
+  copyBlock: {
     position: 'absolute',
-    left: 20,
-    right: 20,
-    backgroundColor: 'rgba(255,255,255,0.96)',
-    borderRadius: 20,
-    padding: 22,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOpacity: 0.18,
-        shadowRadius: 16,
-        shadowOffset: { width: 0, height: 8 },
-      },
-      android: { elevation: 8 },
-      default: {},
-    }),
+    left: 22,
+    right: 22,
   },
   copyTitle: {
-    fontSize: 24,
+    fontSize: 28,
     fontWeight: '800',
-    color: Colors.onSurface,
-    letterSpacing: -0.3,
-    lineHeight: 30,
+    color: '#FFFFFF',
+    letterSpacing: -0.4,
+    lineHeight: 34,
+    textShadowColor: 'rgba(0,0,0,0.35)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
   },
   copySub: {
-    marginTop: 10,
+    marginTop: 12,
     fontSize: 15,
     lineHeight: 22,
-    color: Colors.muted,
+    color: 'rgba(255,255,255,0.88)',
     fontWeight: '500',
+    maxWidth: 420,
   },
   chrome: {
     position: 'absolute',
@@ -180,37 +272,62 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     alignItems: 'center',
   },
+  toolsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  toolChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#061A45',
+        shadowOpacity: 0.18,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 3 },
+      },
+      android: { elevation: 3 },
+      default: {},
+    }),
+  },
+  toolChipText: {
+    color: Colors.onSurface,
+    fontSize: 12,
+    fontWeight: '700',
+  },
   lang: { marginBottom: 10 },
-  dots: { flexDirection: 'row', gap: 8, marginBottom: 16 },
+  dots: { flexDirection: 'row', gap: 7, marginBottom: 14 },
   dot: {
-    width: 8,
-    height: 8,
+    width: 7,
+    height: 7,
     borderRadius: 4,
     backgroundColor: 'rgba(255,255,255,0.35)',
   },
   dotOn: {
-    width: 22,
+    width: 24,
     backgroundColor: Colors.cta,
   },
   cta: {
     width: '100%',
     maxWidth: 420,
     height: 54,
-    borderRadius: 28,
+    borderRadius: 16,
     backgroundColor: Colors.cta,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
   },
-  ctaText: {
-    color: Colors.onCta,
-    fontSize: 17,
-    fontWeight: '800',
+  secondaryRow: {
+    marginTop: 14,
+    paddingVertical: 4,
   },
-  skip: { marginTop: 14, paddingVertical: 6 },
   skipText: {
-    color: 'rgba(255,255,255,0.85)',
+    color: 'rgba(255,255,255,0.92)',
     fontWeight: '700',
     fontSize: 14,
   },

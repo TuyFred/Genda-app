@@ -4,25 +4,12 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { Colors } from '../constants/brand';
 import { elevation } from '../constants/theme';
 import { formatPlaceSummary } from '../utils/placeAddress';
+import { POI_KINDS, poiIcon } from '../constants/poiKinds';
 
-const KIND_I18N = {
-  hospital: 'poiHospital',
-  pharmacy: 'poiPharmacy',
-  market: 'poiMarket',
-  church: 'poiChurch',
-  mosque: 'poiMosque',
-  school: 'poiSchool',
-  fuel: 'poiFuel',
-  bank: 'poiBank',
-  police: 'poiPolice',
-  drop: 'destination',
-  pickup: 'pickup',
-  gps: 'yourLiveLocation',
-};
-
-export default function PlaceDetailsCard({ place, t, onGo, onClose }) {
+export default function PlaceDetailsCard({ place, t, onGo, onPickup, onClose }) {
   if (!place) return null;
-  const kindLabel = t(KIND_I18N[place.kind] || 'selectedOnMap');
+  const kindKey = POI_KINDS[place.kind]?.labelKey;
+  const kindLabel = kindKey ? t(kindKey) : t('selectedOnMap');
   const rows = [
     place.street ? [t('placeStreet'), place.street] : null,
     place.cell ? [t('placeCell'), place.cell] : null,
@@ -34,7 +21,7 @@ export default function PlaceDetailsCard({ place, t, onGo, onClose }) {
     <View style={styles.card}>
       <View style={styles.top}>
         <View style={[styles.iconWrap, { backgroundColor: place.color || Colors.primary }]}>
-          <FontAwesome5 name={place.icon || 'map-marker-alt'} size={14} color="#fff" />
+          <FontAwesome5 name={place.icon || poiIcon(place.kind)} size={14} color="#fff" />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.name} numberOfLines={2}>
@@ -59,10 +46,19 @@ export default function PlaceDetailsCard({ place, t, onGo, onClose }) {
       {!rows.length && formatPlaceSummary(place) ? (
         <Text style={styles.summary}>{formatPlaceSummary(place)}</Text>
       ) : null}
-      {onGo ? (
-        <TouchableOpacity style={styles.goBtn} onPress={onGo}>
-          <Text style={styles.goText}>{t('goHere')}</Text>
-        </TouchableOpacity>
+      {onPickup || onGo ? (
+        <View style={styles.actions}>
+          {onPickup ? (
+            <TouchableOpacity style={styles.pickupBtn} onPress={onPickup}>
+              <Text style={styles.pickupText}>{t('setPickup') || 'Pickup here'}</Text>
+            </TouchableOpacity>
+          ) : null}
+          {onGo ? (
+            <TouchableOpacity style={styles.goBtn} onPress={onGo}>
+              <Text style={styles.goText}>{t('goHere')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
@@ -79,25 +75,34 @@ const styles = StyleSheet.create({
   },
   top: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 8 },
   iconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { fontWeight: '800', color: Colors.onSurface, fontSize: 15 },
-  kind: { color: Colors.muted, fontWeight: '700', fontSize: 12, marginTop: 2 },
-  close: { color: Colors.muted, fontWeight: '800', fontSize: 16, paddingLeft: 6 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 3 },
-  rowLabel: { color: Colors.muted, fontWeight: '700', fontSize: 12 },
-  rowValue: { color: Colors.onSurface, fontWeight: '700', fontSize: 12, flex: 1, textAlign: 'right' },
-  summary: { color: Colors.muted, fontSize: 12, marginTop: 4 },
-  goBtn: {
-    marginTop: 12,
-    backgroundColor: Colors.primary,
+  name: { fontSize: 15, fontWeight: '800', color: Colors.onSurface },
+  kind: { fontSize: 12, color: Colors.muted, marginTop: 2, fontWeight: '600' },
+  close: { fontSize: 16, color: Colors.muted, fontWeight: '700', paddingHorizontal: 4 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 4 },
+  rowLabel: { fontSize: 12, color: Colors.muted, fontWeight: '600' },
+  rowValue: { flex: 1, textAlign: 'right', fontSize: 12, color: Colors.onSurface, fontWeight: '700' },
+  summary: { marginTop: 6, fontSize: 12, color: Colors.muted },
+  actions: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  pickupBtn: {
+    flex: 1,
+    backgroundColor: Colors.primarySoft,
     borderRadius: 12,
-    paddingVertical: 11,
+    paddingVertical: 12,
     alignItems: 'center',
   },
-  goText: { color: '#fff', fontWeight: '800' },
+  pickupText: { color: Colors.primaryDeep, fontWeight: '800', fontSize: 13 },
+  goBtn: {
+    flex: 1,
+    backgroundColor: Colors.cta,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  goText: { color: '#fff', fontWeight: '800', fontSize: 13 },
 });

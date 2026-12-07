@@ -11,152 +11,16 @@ import React, {
 } from 'react';
 import { View, Text, StyleSheet, Platform } from 'react-native';
 import { WebView } from 'react-native-webview';
-import { STREET_TILE } from '../constants/mapTiles';
 import { Colors } from '../constants/brand';
-import { LEAFLET_CSS, LEAFLET_JS } from './map/leafletInline';
+import { buildMapLibreHtml, regionToZoom } from './map/buildMapLibreHtml';
 
 /**
- * Android/iOS map via WebView + Leaflet (same engine as web).
- * Avoids react-native-maps UrlTile crashes that force-quit the APK on Map / Book.
+ * Android/iOS map: MapLibre GL JS inside WebView + OpenFreeMap / OSM tiles.
+ * Works in Expo Go (no native MapLibre module required).
+ * Stack: MapLibre · OpenStreetMap · Expo Location · Socket.IO · OSRM · Nominatim
  */
 
 const MapCtx = createContext(null);
-
-function regionToZoom(region) {
-  if (!region) return 8;
-  const latDelta = Number(region.latitudeDelta) || 0.05;
-  return Math.max(7, Math.min(19, Math.round(Math.log2(360 / latDelta))));
-}
-
-function buildHtml(initialRegion) {
-  const lat = Number(initialRegion?.latitude ?? -1.94);
-  const lng = Number(initialRegion?.longitude ?? 29.87);
-  const zoom = regionToZoom(initialRegion);
-  const primary = STREET_TILE.leaflet;
-  const fallback = STREET_TILE.fallbackLeaflet;
-  const osm = STREET_TILE.osmLeaflet;
-  const maxZ = STREET_TILE.maxZoom;
-  const minZ = STREET_TILE.minZoom;
-  // Prevent embedded Leaflet from terminating the HTML script tag early
-  const leafletJs = String(LEAFLET_JS).replace(/<\/script/gi, '<\\/script');
-  const leafletCss = String(LEAFLET_CSS).replace(/<\/style/gi, '<\\/style');
-
-  return `<!DOCTYPE html>
-<html><head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
-<style>
-html,body,#map{margin:0;padding:0;height:100%;width:100%;background:#E8EEF8}
-${leafletCss}
-.genda-pin{background:transparent!important;border:0!important}
-.genda-pin-inner{width:28px;height:28px;border-radius:14px;color:#fff;font:800 11px/28px system-ui,sans-serif;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.28);border:2px solid #fff}
-.user-dot{width:16px;height:16px;border-radius:8px;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,.2)}
-</style>
-</head><body>
-<div id="map"></div>
-<script>${leafletJs}</script>
-<script>
-(function(){
-  var map=L.map('map',{zoomControl:true,attributionControl:false,maxZoom:${maxZ},minZoom:${minZ}}).setView([${lat},${lng}],${zoom});
-  var primary=L.tileLayer(${JSON.stringify(primary)},{maxZoom:${maxZ},minZoom:${minZ},subdomains:'abc'}).addTo(map);
-  var fb=false;
-  primary.on('tileerror',function(){
-    if(fb) return; fb=true;
-    L.tileLayer(${JSON.stringify(fallback)},{maxZoom:${maxZ},minZoom:${minZ},subdomains:'abcd'}).addTo(map);
-    L.tileLayer(${JSON.stringify(osm)},{maxZoom:${maxZ},minZoom:${minZ},subdomains:'abc'}).addTo(map);
-  });
-  var markers={};
-  var polys={};
-  var userMarker=null;
-
-  function post(type,payload){
-    try{
-      if(window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({type:type},payload||{})));
-    }catch(e){}
-  }
-
-  map.on('click',function(e){
-    if(!e||!e.latlng) return;
-    post('press',{latitude:e.latlng.lat,longitude:e.latlng.lng});
-  });
-
-  function pinHtml(color,label){
-    var g=(label||'•').toString().slice(0,2);
-    return '<div class="genda-pin-inner" style="background:'+(color||'#0A2A6B')+'">'+g+'</div>';
-  }
-
-  window.GendaMap={
-    setView:function(lat,lng,zoom,animate){
-      map.setView([lat,lng],zoom||map.getZoom(),{animate:!!animate});
-    },
-    fit:function(points){
-      if(!points||points.length<1) return;
-      var b=L.latLngBounds(points.map(function(p){return [p.latitude,p.longitude]}));
-      map.fitBounds(b,{padding:[48,48],animate:true});
-    },
-    syncMarkers:function(list){
-      var seen={};
-      (list||[]).forEach(function(m){
-        if(!m||!m.id||m.latitude==null||m.longitude==null) return;
-        seen[m.id]=1;
-        var latlng=[m.latitude,m.longitude];
-        var icon=L.divIcon({className:'genda-pin',html:pinHtml(m.color,m.label),iconSize:[28,28],iconAnchor:[14,14]});
-        if(markers[m.id]){
-          markers[m.id].setLatLng(latlng);
-          markers[m.id].setIcon(icon);
-        }else{
-          var mk=L.marker(latlng,{icon:icon}).addTo(map);
-          mk.on('click',function(ev){
-            L.DomEvent.stopPropagation(ev);
-            post('markerPress',{id:m.id,latitude:m.latitude,longitude:m.longitude});
-          });
-          if(m.title) mk.bindPopup(String(m.title));
-          markers[m.id]=mk;
-        }
-      });
-      Object.keys(markers).forEach(function(id){
-        if(!seen[id]){ markers[id].remove(); delete markers[id]; }
-      });
-    },
-    syncPolys:function(list){
-      var seen={};
-      (list||[]).forEach(function(p){
-        if(!p||!p.id||!p.coords||p.coords.length<2) return;
-        seen[p.id]=1;
-        var latlngs=p.coords.map(function(c){return [c.latitude,c.longitude]});
-        if(polys[p.id]){
-          polys[p.id].setLatLngs(latlngs);
-          polys[p.id].setStyle({color:p.color||'#16A34A',weight:p.width||6,opacity:p.dashed?0.55:0.95,dashArray:p.dashed?'8 10':null});
-        }else{
-          polys[p.id]=L.polyline(latlngs,{
-            color:p.color||'#16A34A',weight:p.width||6,opacity:p.dashed?0.55:0.95,
-            lineCap:'round',lineJoin:'round',dashArray:p.dashed?'8 10':null
-          }).addTo(map);
-        }
-      });
-      Object.keys(polys).forEach(function(id){
-        if(!seen[id]){ polys[id].remove(); delete polys[id]; }
-      });
-    },
-    setUser:function(lat,lng,show){
-      if(!show){
-        if(userMarker){ userMarker.remove(); userMarker=null; }
-        return;
-      }
-      var ll=[lat,lng];
-      var icon=L.divIcon({className:'genda-pin',html:'<div class="user-dot"></div>',iconSize:[16,16],iconAnchor:[8,8]});
-      if(userMarker) userMarker.setLatLng(ll);
-      else userMarker=L.marker(ll,{icon:icon,interactive:false}).addTo(map);
-    }
-  };
-
-  post('ready',{});
-  setTimeout(function(){ map.invalidateSize(); },120);
-  setTimeout(function(){ map.invalidateSize(); },500);
-})();
-</script>
-</body></html>`;
-}
 
 const MapView = forwardRef(function MapView(
   {
@@ -175,6 +39,8 @@ const MapView = forwardRef(function MapView(
   const readyRef = useRef(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(null);
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  const boxRef = useRef({ width: 0, height: 0 });
   const markersMap = useRef(new Map());
   const polysMap = useRef(new Map());
   const markerHandlers = useRef(new Map());
@@ -182,7 +48,7 @@ const MapView = forwardRef(function MapView(
   const userLocRef = useRef(null);
   onPressRef.current = onPress || onLongPress || onPoiClick;
 
-  const html = useMemo(() => buildHtml(initialRegion || region), []);
+  const html = useMemo(() => buildMapLibreHtml(initialRegion || region), []);
 
   const run = useCallback((js) => {
     if (!webRef.current || !readyRef.current) return;
@@ -193,6 +59,14 @@ const MapView = forwardRef(function MapView(
     }
   }, []);
 
+  const bumpSize = useCallback(
+    (width, height) => {
+      if (!(width > 0 && height > 0)) return;
+      run(`window.GendaMap&&window.GendaMap.resize(${Math.round(width)},${Math.round(height)})`);
+    },
+    [run]
+  );
+
   const flush = useCallback(() => {
     if (!readyRef.current) return;
     const markers = Array.from(markersMap.current.values());
@@ -201,9 +75,7 @@ const MapView = forwardRef(function MapView(
     run(`window.GendaMap&&window.GendaMap.syncPolys(${JSON.stringify(polys)})`);
     const u = userLocRef.current;
     if (showsUserLocation && u) {
-      run(
-        `window.GendaMap&&window.GendaMap.setUser(${u.latitude},${u.longitude},true)`
-      );
+      run(`window.GendaMap&&window.GendaMap.setUser(${u.latitude},${u.longitude},true)`);
     } else {
       run(`window.GendaMap&&window.GendaMap.setUser(0,0,false)`);
     }
@@ -231,7 +103,6 @@ const MapView = forwardRef(function MapView(
     );
   }, [region?.latitude, region?.longitude, region?.latitudeDelta, ready, run]);
 
-  // Lightweight GPS pin (WebView map); does not drive booking logic.
   useEffect(() => {
     if (!ready || !showsUserLocation) {
       userLocRef.current = null;
@@ -251,7 +122,7 @@ const MapView = forwardRef(function MapView(
           );
         }, { timeInterval: 3000, distanceInterval: 10 });
       } catch {
-        /* GPS optional for map display */
+        /* GPS optional */
       }
     })();
     return () => {
@@ -296,13 +167,7 @@ const MapView = forwardRef(function MapView(
   );
 
   const ctx = useMemo(
-    () => ({
-      ready,
-      upsertMarker,
-      removeMarker,
-      upsertPoly,
-      removePoly,
-    }),
+    () => ({ ready, upsertMarker, removeMarker, upsertPoly, removePoly }),
     [ready, upsertMarker, removeMarker, upsertPoly, removePoly]
   );
 
@@ -318,6 +183,13 @@ const MapView = forwardRef(function MapView(
       setReady(true);
       setError(null);
       flush();
+      const b = boxRef.current;
+      if (b.width > 0 && b.height > 0) bumpSize(b.width, b.height);
+      else run('window.GendaMap&&window.GendaMap.resize(window.innerWidth||320,window.innerHeight||480)');
+      return;
+    }
+    if (msg.type === 'error') {
+      setError('Map failed to load — check connection');
       return;
     }
     if (msg.type === 'press') {
@@ -352,22 +224,50 @@ const MapView = forwardRef(function MapView(
 
   return (
     <MapCtx.Provider value={ctx}>
-      <View style={[styles.wrap, style]}>
+      <View
+        style={[styles.wrap, style]}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout || {};
+          if (!(width > 0 && height > 0)) return;
+          boxRef.current = { width, height };
+          setBox((prev) =>
+            prev.width === width && prev.height === height ? prev : { width, height }
+          );
+          bumpSize(width, height);
+        }}
+      >
         <WebView
           ref={webRef}
           originWhitelist={['*']}
-          source={{ html }}
-          style={styles.web}
+          source={{
+            html,
+            baseUrl: 'https://tiles.openfreemap.org/',
+          }}
+          style={[
+            styles.web,
+            box.width > 0 && box.height > 0
+              ? { width: box.width, height: box.height }
+              : StyleSheet.absoluteFillObject,
+          ]}
           onMessage={onMessage}
-          onError={() => setError('Map failed to load')}
-          onHttpError={() => setError('Map failed to load')}
+          onLoadEnd={() => {
+            if (box.width > 0 && box.height > 0) bumpSize(box.width, box.height);
+            else run('window.GendaMap&&window.GendaMap.resize(window.innerWidth,window.innerHeight)');
+          }}
+          onError={() => setError('Map failed to load — check connection')}
+          onHttpError={() => setError('Map failed to load — check connection')}
           javaScriptEnabled
           domStorageEnabled
           allowFileAccess
+          allowUniversalAccessFromFileURLs
           mixedContentMode="always"
+          thirdPartyCookiesEnabled
+          sharedCookiesEnabled
+          cacheEnabled
           setSupportMultipleWindows={false}
           androidLayerType={Platform.OS === 'android' ? 'hardware' : undefined}
           nestedScrollEnabled
+          scrollEnabled={false}
           showsHorizontalScrollIndicator={false}
           showsVerticalScrollIndicator={false}
         />
@@ -381,7 +281,9 @@ const MapView = forwardRef(function MapView(
             <Text style={styles.overlayText}>{error}</Text>
           </View>
         ) : null}
-        {children}
+        <View style={styles.childrenHost} pointerEvents="box-none">
+          {children}
+        </View>
       </View>
     </MapCtx.Provider>
   );
@@ -410,9 +312,13 @@ export function Marker({
         id,
         latitude: lat,
         longitude: lng,
-        color: pinColor || '#0A2A6B',
-        label: label || (kind === 'pickup' ? 'A' : kind === 'drop' ? 'B' : '•'),
-        title: title || description || '',
+        color: pinColor || Colors.primaryDeep,
+        kind: kind || 'pin',
+        label:
+          label ||
+          (kind === 'pickup' ? 'A' : kind === 'drop' ? 'B' : kind === 'rider' ? '▶' : '•'),
+        title: title || '',
+        description: description || '',
       },
       onPress
     );
@@ -435,7 +341,7 @@ export function Marker({
 
 export function Polyline({
   coordinates = [],
-  strokeColor = '#16A34A',
+  strokeColor = Colors.primary,
   strokeWidth = 6,
   dashed = false,
 }) {
@@ -468,19 +374,22 @@ const styles = StyleSheet.create({
   wrap: {
     flex: 1,
     overflow: 'hidden',
-    backgroundColor: Colors.primarySoft,
+    backgroundColor: Colors.background,
     position: 'relative',
-    minHeight: 180,
+    minHeight: 220,
+    width: '100%',
   },
-  web: {
-    flex: 1,
-    backgroundColor: 'transparent',
+  web: { backgroundColor: Colors.background },
+  childrenHost: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2,
   },
   overlay: {
     ...StyleSheet.absoluteFillObject,
+    zIndex: 3,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(232,238,248,0.75)',
+    backgroundColor: 'rgba(244,248,253,0.78)',
   },
   overlayText: {
     color: Colors.onSurface,

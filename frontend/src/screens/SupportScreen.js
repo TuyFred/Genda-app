@@ -12,7 +12,7 @@ import {
 import { FontAwesome5 } from '@expo/vector-icons';
 import AppHeader from '../components/AppHeader';
 import SocialIconRow from '../components/SocialIconRow';
-import WhatsAppFab from '../components/WhatsAppFab';
+import SocialFab from '../components/SocialFab';
 import { Colors, COMPANY, SUPPORT_PHONE_DISPLAY } from '../constants/brand';
 import { openWhatsAppSupport, openSupportCall } from '../utils/openLinks';
 import { useLanguage } from '../context/LanguageContext';
@@ -102,7 +102,7 @@ export default function SupportScreen({ navigation }) {
           </Text>
         </View>
       </ScrollView>
-      <WhatsAppFab />
+      <SocialFab />
     </View>
   );
 }

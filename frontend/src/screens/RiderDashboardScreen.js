@@ -4,25 +4,25 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Switch,
   Alert,
-  FlatList,
+  ScrollView,
   Linking,
   RefreshControl,
   ActivityIndicator,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { getPhoneGps } from '../utils/gps';
+import { FontAwesome5 } from '@expo/vector-icons';
+import { ensurePhoneGps, getPhoneGps, watchPhoneGps, regionFromCoords } from '../utils/gps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
-import { useRideEvent } from '../context/RideEventContext';
 import { riderApi, rideApi, deliveryApi } from '../services/api';
 import { getSocket } from '../services/socket';
-import AppHeader from '../components/AppHeader';
+import MapView, { Marker, Polyline } from '../components/MapView';
 import { Colors } from '../constants/brand';
+import { MapColors, STREET_DELTA, RWANDA_OVERVIEW, elevation } from '../constants/theme';
 import { openWhatsAppSupport } from '../utils/whatsapp';
 import { useLanguage } from '../context/LanguageContext';
-import { rideStatusLabel, rideStatusColor } from '../utils/rideStatus';
+import { rideStatusLabel } from '../utils/rideStatus';
 import { telLink, displayRwandaPhone } from '../utils/phone';
 import { localizedError } from '../utils/errors';
 import { confirmAction } from '../utils/confirm';
@@ -35,8 +35,11 @@ import {
   riderHasFreshGps,
 } from '../utils/riderDuty';
 import { useToast } from '../context/ToastContext';
-import { useWebLayout } from '../hooks/useWebLayout';
-import WebPageFrame from '../components/web/WebPageFrame';
+import { haversineKm } from '../utils/fare';
+import { AcceptBurst, GendaButton, hapticSuccess, hapticLight } from '../ui';
+import PoiLayer from '../components/PoiLayer';
+import PlaceDetailsCard from '../components/PlaceDetailsCard';
+import useNearbyPlaces from '../hooks/useNearbyPlaces';
 
 function offerSecondsLeft(expiresAt) {
   if (!expiresAt) return null;
@@ -55,9 +58,7 @@ function formatCountdown(totalSec) {
 export default function RiderDashboardScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const { t } = useLanguage();
-  const { showSideNav, contentPad } = useWebLayout();
   const { user, rider, setRider, refreshMe } = useAuth();
-  const { showRideEvent } = useRideEvent();
   const { showToast } = useToast();
   const online = riderIsOnline(rider);
   const [rides, setRides] = useState([]);
@@ -67,6 +68,16 @@ export default function RiderDashboardScreen({ navigation }) {
   const [actionBusy, setActionBusy] = useState(null);
   const actionLock = useRef(false);
   const [nowTick, setNowTick] = useState(Date.now());
+  const [acceptBurst, setAcceptBurst] = useState(0);
+  const mapRef = useRef(null);
+  const [myLoc, setMyLoc] = useState(
+    rider?.current_lat != null && rider?.current_lng != null
+      ? { latitude: Number(rider.current_lat), longitude: Number(rider.current_lng) }
+      : null
+  );
+  const [nearbyOnline, setNearbyOnline] = useState([]);
+  const [mapPoi, setMapPoi] = useState(null);
+  const nearbyPlaces = useNearbyPlaces(myLoc);
 
   useFocusEffect(
     useCallback(() => {
@@ -153,6 +164,69 @@ export default function RiderDashboardScreen({ navigation }) {
     return () => clearInterval(tick);
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      let sub;
+      let cancelled = false;
+      (async () => {
+        const gate = await ensurePhoneGps();
+        if (cancelled || !gate.ok) return;
+        const gps = await getPhoneGps();
+        if (!cancelled && gps.ok && gps.coords) setMyLoc(gps.coords);
+        sub = await watchPhoneGps((coords) => {
+          setMyLoc(coords);
+          if (online) {
+            riderApi
+              .updateLocation({ lat: coords.latitude, lng: coords.longitude })
+              .catch(() => {});
+          }
+        });
+      })();
+      return () => {
+        cancelled = true;
+        sub?.remove?.();
+      };
+    }, [online])
+  );
+
+  useEffect(() => {
+    const region = regionFromCoords(myLoc, STREET_DELTA);
+    if (region && mapRef.current?.animateToRegion) {
+      mapRef.current.animateToRegion(region, 500);
+    }
+  }, [myLoc?.latitude, myLoc?.longitude]);
+
+  // Live map of other riders on duty nearby (fast poll while online)
+  useEffect(() => {
+    if (!online || !myLoc?.latitude || !myLoc?.longitude) {
+      setNearbyOnline([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const loadNearby = async () => {
+      try {
+        const { data } = await riderApi.nearby(myLoc.latitude, myLoc.longitude, null, 80);
+        if (cancelled) return;
+        const list = (data.data?.riders || data.data?.nearby_riders || []).filter(
+          (r) =>
+            String(r.rider_id) !== String(rider?.id) &&
+            Number(r.is_online) === 1 &&
+            Number.isFinite(Number(r.current_lat)) &&
+            Number.isFinite(Number(r.current_lng))
+        );
+        setNearbyOnline(list);
+      } catch {
+        if (!cancelled) setNearbyOnline([]);
+      }
+    };
+    loadNearby();
+    const timer = setInterval(loadNearby, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [online, myLoc?.latitude, myLoc?.longitude, rider?.id]);
+
   const pendingRequests = useMemo(
     () => rides.filter((r) => r.status === 'requested'),
     [rides]
@@ -165,6 +239,33 @@ export default function RiderDashboardScreen({ navigation }) {
     () => packageJobs.filter((p) => p.status === 'requested'),
     [packageJobs]
   );
+  const featuredOffer = pendingRequests[0] || null;
+  const activeTrip = activeTrips[0] || null;
+
+  const offerPickup =
+    featuredOffer &&
+    Number.isFinite(Number(featuredOffer.pickup_lat)) &&
+    Number.isFinite(Number(featuredOffer.pickup_lng))
+      ? {
+          latitude: Number(featuredOffer.pickup_lat),
+          longitude: Number(featuredOffer.pickup_lng),
+        }
+      : null;
+  const offerDrop =
+    featuredOffer &&
+    Number.isFinite(Number(featuredOffer.dropoff_lat)) &&
+    Number.isFinite(Number(featuredOffer.dropoff_lng))
+      ? {
+          latitude: Number(featuredOffer.dropoff_lat),
+          longitude: Number(featuredOffer.dropoff_lng),
+        }
+      : null;
+  const pickupMeters =
+    myLoc && offerPickup
+      ? Math.round(haversineKm(myLoc, offerPickup) * 1000)
+      : featuredOffer?.distance_to_pickup_m != null
+        ? Math.round(Number(featuredOffer.distance_to_pickup_m))
+        : null;
 
   const canGoOnDuty = canRiderGoOnDuty(rider);
   const gpsFresh = riderHasFreshGps(rider);
@@ -177,14 +278,41 @@ export default function RiderDashboardScreen({ navigation }) {
         ? t('onlineHintActive')
         : t('onlineHint'));
 
+  const mapRegion = regionFromCoords(myLoc || offerPickup, STREET_DELTA) || RWANDA_OVERVIEW;
+
+  const topTitle = featuredOffer
+    ? t('newRideRequest')
+    : activeTrip
+      ? t('activeTrip')
+      : online
+        ? t('youAreOnDuty')
+        : t('youOffline');
+  const topSubtitle = featuredOffer
+    ? pickupMeters != null
+      ? t('pickupMetersAway', { m: pickupMeters })
+      : featuredOffer.pickup_address || t('waitingForRequests')
+    : activeTrip
+      ? rideStatusLabel(activeTrip.status, t)
+      : online
+        ? t('waitingForRequests')
+        : dutyHint;
+  const badgeLabel = featuredOffer
+    ? t('newBadge')
+    : activeTrip
+      ? 'LIVE'
+      : online
+        ? t('onlineBadge')
+        : t('youOffline');
+  const badgeTone = featuredOffer ? 'new' : activeTrip ? 'live' : online ? 'online' : 'off';
+
   const toggleOnline = async (value) => {
     if (value && !canGoOnDuty) {
-      if (!rider?.is_verified) {
+      if (!rider?.is_verified && Number(rider?.admin_force_duty) !== 1) {
         Alert.alert(t('pendingVerification'), t('onlineHintPending'), [
           { text: t('uploadDocuments'), onPress: () => navigation.navigate('RiderDocuments') },
           { text: 'OK', style: 'cancel' },
         ]);
-      } else if (!riderDocsReady(rider)) {
+      } else if (!riderDocsReady(rider) && Number(rider?.admin_force_duty) !== 1) {
         Alert.alert(t('pendingVerification'), t('onlineHintDocs'), [
           { text: t('uploadDocuments'), onPress: () => navigation.navigate('RiderDocuments') },
           { text: 'OK', style: 'cancel' },
@@ -198,6 +326,13 @@ export default function RiderDashboardScreen({ navigation }) {
       return;
     }
     try {
+      if (value) {
+        const gate = await ensurePhoneGps();
+        if (!gate.ok) {
+          Alert.alert(t('permission'), t('locationNeededOnline'));
+          return;
+        }
+      }
       const gps = await getPhoneGps();
       let lat = gps.ok ? gps.coords.latitude : null;
       let lng = gps.ok ? gps.coords.longitude : null;
@@ -213,8 +348,14 @@ export default function RiderDashboardScreen({ navigation }) {
         }
       }
       const { data } = await riderApi.setOnline({ is_online: value, lat, lng });
-      getSocket().emit('join:rider', rider?.id);
-      getSocket().emit('rider:setOnlineRoom', value);
+      try {
+        const socket = getSocket();
+        if (rider?.id) socket.emit('join:rider', rider.id);
+        socket.emit('rider:setOnlineRoom', !!value);
+        if (user?.id) socket.emit('join:user', user.id);
+      } catch {
+        /* REST duty still works if socket is flaky */
+      }
       if (value && lat != null && lng != null) {
         riderApi.updateLocation({ lat, lng }).catch(() => {});
       }
@@ -274,10 +415,13 @@ export default function RiderDashboardScreen({ navigation }) {
     }
   };
 
-  const acceptRide = (item) =>
-    runAction(item.id, () => rideApi.respond(item.id, 'accept'), t('rideAcceptedTitle'), {
+  const acceptRide = (item) => {
+    setAcceptBurst((n) => n + 1);
+    hapticSuccess();
+    return runAction(item.id, () => rideApi.respond(item.id, 'accept'), t('rideAcceptedTitle'), {
       goTrack: true,
     });
+  };
   const declineRide = (item) => {
     if (actionLock.current) return;
     confirmAction({
@@ -297,526 +441,697 @@ export default function RiderDashboardScreen({ navigation }) {
   const freeOk = Number(rider?.admin_free_access) === 1 && exp && exp.getTime() >= Date.now();
   const subExpired = rider?.is_verified && !freeOk && !riderSubscriptionOk(rider);
 
-  const renderPendingCard = (item) => {
-    const left = offerSecondsLeft(item.offer_expires_at);
-    void nowTick;
-    return (
-      <View key={`req-${item.id}`} style={[styles.rideCard, styles.requestCard]}>
-        <View style={styles.requestBadge}>
-          <Text style={styles.requestBadgeText}>{t('newRideRequestTitle')}</Text>
-          {left != null ? (
-            <Text style={styles.countdown}>
-              {t('riderResponseCountdown', {
-                n: Math.floor(left / 60),
-                s: String(left % 60).padStart(2, '0'),
-              })}
-            </Text>
-          ) : (
-            <Text style={styles.countdown}>{t('respondWithin10Min')}</Text>
-          )}
-        </View>
-        <View style={styles.rideTop}>
-          <View>
-            <Text style={styles.youGet}>{t('youReceive')}</Text>
-            <Text style={styles.price}>{item.estimated_price} RWF</Text>
-          </View>
-          <Text style={[styles.status, { color: Colors.secondary }]}>
-            {formatCountdown(left) || rideStatusLabel(item.status, t)}
-          </Text>
-        </View>
-        <Text style={styles.meta}>
-          {item.distance_km} km · {t('passengerPaysThis')}
-        </Text>
-        <Text style={styles.addr}>
-          {item.pickup_address || t('pickup')} → {item.dropoff_address || t('destination')}
-        </Text>
-        {(item.passenger_name || item.passenger_phone) && (
-          <View style={styles.contactBox}>
-            <Text style={styles.contactTitle}>{t('passengerWhoRequested')}</Text>
-            <Text style={styles.contactName}>{item.passenger_name || t('passenger')}</Text>
-            {item.passenger_phone ? (
-              <Text style={styles.contactPhone}>{displayRwandaPhone(item.passenger_phone)}</Text>
-            ) : null}
-          </View>
-        )}
-        <View style={styles.actionRow}>
-          <TouchableOpacity
-            style={[styles.bigBtn, styles.acceptBtn, actionBusy === item.id && { opacity: 0.6 }]}
-            disabled={!!actionBusy}
-            onPress={() => acceptRide(item)}
-          >
-            {actionBusy === item.id ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.bigBtnText}>{t('accept')}</Text>
-            )}
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.bigBtn, styles.declineBtn, actionBusy === item.id && { opacity: 0.6 }]}
-            disabled={!!actionBusy}
-            onPress={() => declineRide(item)}
-          >
-            {actionBusy === item.id ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.bigBtnText}>{t('reject')}</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  };
+  void nowTick;
+  const offerLeft = featuredOffer ? offerSecondsLeft(featuredOffer.offer_expires_at) : null;
+  const offerLine =
+    myLoc && offerPickup
+      ? [myLoc, offerPickup, ...(offerDrop ? [offerDrop] : [])]
+      : offerPickup && offerDrop
+        ? [offerPickup, offerDrop]
+        : [];
 
   return (
     <View style={styles.root}>
-      <AppHeader navigation={navigation} title={t('incomingRequests')} />
-      <WebPageFrame maxWidth={980}>
-        <FlatList
-          data={activeTrips}
-          keyExtractor={(i) => String(i.id)}
-          contentContainerStyle={{
-            paddingTop: showSideNav ? 88 : 110,
-            paddingHorizontal: contentPad,
-            paddingBottom: insets.bottom + 28,
-            maxWidth: 980,
-            width: '100%',
-            alignSelf: 'center',
-          }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadRides} />}
-          ListHeaderComponent={
+      <View style={styles.mapPane}>
+        <MapView
+          ref={mapRef}
+          style={styles.mapFill}
+          initialRegion={mapRegion}
+          showsUserLocation={false}
+          followsUserLocation={false}
+        >
+          {myLoc ? (
+            <Marker
+              coordinate={myLoc}
+              title={t('myGps')}
+              pinColor={MapColors.rider}
+              kind="rider"
+              label="▶"
+              tracksViewChanges={false}
+            />
+          ) : null}
+          {offerPickup ? (
+            <Marker
+              coordinate={offerPickup}
+              title={t('pickup')}
+              pinColor={MapColors.pickup}
+              kind="pickup"
+              label="A"
+            />
+          ) : null}
+          {offerDrop ? (
+            <Marker
+              coordinate={offerDrop}
+              title={t('destination')}
+              pinColor={MapColors.dropoff}
+              kind="drop"
+              label="B"
+            />
+          ) : null}
+          {offerLine.length > 1 ? (
             <>
-              {!rider?.is_verified ? (
-                <View style={styles.waitingBanner}>
-                  <Text style={styles.waitingTitle}>{t('pendingVerification')}</Text>
-                  <Text style={styles.waitingBody}>{t('riderPendingWait')}</Text>
-                  <TouchableOpacity
-                    style={styles.bannerBtn}
-                    onPress={() => navigation.navigate('RiderDocuments')}
-                  >
-                    <Text style={styles.bannerBtnText}>{t('uploadDocuments')}</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
+              <Polyline coordinates={offerLine} strokeColor="#ffffff" strokeWidth={12} />
+              <Polyline coordinates={offerLine} strokeColor={MapColors.route} strokeWidth={7} />
+            </>
+          ) : null}
+          <PoiLayer places={nearbyPlaces} onSelect={setMapPoi} max={28} />
+          {nearbyOnline.slice(0, 20).map((r) => (
+            <Marker
+              key={`near-${r.rider_id}`}
+              coordinate={{
+                latitude: Number(r.current_lat),
+                longitude: Number(r.current_lng),
+              }}
+              title={r.full_name || t('motoRider')}
+              pinColor={MapColors.rider}
+              kind="rider"
+              label="▶"
+              tracksViewChanges={false}
+            />
+          ))}
+        </MapView>
+        {mapPoi ? (
+          <View style={styles.poiCardWrap}>
+            <PlaceDetailsCard place={mapPoi} t={t} onClose={() => setMapPoi(null)} />
+          </View>
+        ) : null}
+        {online && nearbyOnline.length > 0 && !mapPoi ? (
+          <View style={styles.nearbyFab}>
+            <View style={styles.nearbyFabDot} />
+            <Text style={styles.nearbyFabText}>
+              {nearbyOnline.length} {t('onlineNearbyTitle')}
+            </Text>
+          </View>
+        ) : null}
+      </View>
 
-              {subExpired ? (
-                <View style={styles.waitingBanner}>
-                  <Text style={styles.waitingTitle}>{t('subscriptionExpired')}</Text>
-                  <Text style={styles.waitingBody}>{t('subscriptionRenewPrompt')}</Text>
-                  <TouchableOpacity
-                    style={styles.bannerBtn}
-                    onPress={() => navigation.navigate('RiderSubscribe')}
-                  >
-                    <Text style={styles.bannerBtnText}>{t('renewNow')}</Text>
-                  </TouchableOpacity>
-                </View>
+      <View style={[styles.topBar, { paddingTop: insets.top + 10 }]}>
+        <View style={[styles.topCard, elevation(3)]}>
+          <View style={styles.topTextCol}>
+            <Text style={styles.brandMark}>GENDA</Text>
+            <Text style={styles.topTitle}>{topTitle}</Text>
+            <Text style={styles.topSubtitle} numberOfLines={2}>
+              {topSubtitle}
+            </Text>
+            {featuredOffer && offerLeft != null ? (
+              <Text style={styles.topCountdown}>
+                {formatCountdown(offerLeft)} · {t('respondWithin10Min')}
+              </Text>
+            ) : null}
+          </View>
+          <View style={styles.topRight}>
+            <View
+              style={[
+                styles.badge,
+                badgeTone === 'live' && styles.badgeLive,
+                badgeTone === 'new' && styles.badgeNew,
+                badgeTone === 'online' && styles.badgeOnline,
+                badgeTone === 'off' && styles.badgeOff,
+              ]}
+            >
+              {badgeTone === 'live' || badgeTone === 'online' ? (
+                <View style={styles.liveDot} />
               ) : null}
+              <Text
+                style={[
+                  styles.badgeText,
+                  (badgeTone === 'live' ||
+                    badgeTone === 'online' ||
+                    badgeTone === 'off') &&
+                    styles.badgeTextLight,
+                ]}
+              >
+                {badgeLabel}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.menuFab}
+              onPress={() => navigation.navigate('Profile')}
+              activeOpacity={0.85}
+              accessibilityLabel={t('openProfile')}
+            >
+              <FontAwesome5 name="user" size={13} color={Colors.primary} solid />
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
 
-              {/* Compact on-duty strip — not the main focus */}
-              <View style={styles.dutyBar}>
-                <View style={{ flex: 1, paddingRight: 10 }}>
-                  <Text style={styles.dutyBarTitle}>
-                    {user?.full_name?.split(' ')[0] || t('rider')} ·{' '}
-                    {rider?.plate_number || '—'}
+      <ScrollView
+        style={styles.sheet}
+        contentContainerStyle={[
+          styles.sheetContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 14 },
+        ]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadRides} />}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.sheetHandle} />
+
+        {!rider?.is_verified && Number(rider?.admin_force_duty) !== 1 ? (
+          <View style={styles.alertBanner}>
+            <Text style={styles.alertTitle}>{t('pendingVerification')}</Text>
+            <Text style={styles.alertBody}>{t('riderPendingWait')}</Text>
+            <TouchableOpacity
+              style={styles.alertBtn}
+              onPress={() => navigation.navigate('RiderDocuments')}
+            >
+              <Text style={styles.alertBtnText}>{t('uploadDocuments')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {subExpired ? (
+          <View style={styles.alertBanner}>
+            <Text style={styles.alertTitle}>{t('subscriptionExpired')}</Text>
+            <Text style={styles.alertBody}>{t('subscriptionRenewPrompt')}</Text>
+            <TouchableOpacity
+              style={styles.alertBtn}
+              onPress={() => navigation.navigate('RiderSubscribe')}
+            >
+              <Text style={styles.alertBtnText}>{t('renewNow')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {featuredOffer ? (
+          <View style={styles.offerCard}>
+            <View style={styles.passengerRow}>
+              <View style={styles.passengerAvatar}>
+                <Text style={styles.passengerInitial}>
+                  {String(featuredOffer.passenger_name || 'P')
+                    .trim()
+                    .charAt(0)
+                    .toUpperCase() || 'P'}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.passengerName}>
+                  {featuredOffer.passenger_name || t('passenger')}
+                </Text>
+                {featuredOffer.passenger_phone ? (
+                  <Text style={styles.passengerPhone}>
+                    {displayRwandaPhone(featuredOffer.passenger_phone)}
                   </Text>
-                  <Text style={styles.dutyBarHint}>{dutyHint}</Text>
-                  <Text style={styles.dutyBarGps}>
-                    {online
-                      ? visibleToPassengers
-                        ? t('gpsSharingOn')
-                        : t('onlineHintNoGps')
-                      : t('goOnlineToReceive')}
+                ) : null}
+              </View>
+              {featuredOffer.passenger_phone ? (
+                <TouchableOpacity
+                  style={styles.callFab}
+                  onPress={() => {
+                    const tel = telLink(featuredOffer.passenger_phone);
+                    if (tel) Linking.openURL(tel);
+                  }}
+                >
+                  <FontAwesome5 name="phone" size={14} color="#fff" solid />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <View style={styles.routeBlock}>
+              <View style={styles.routeRail}>
+                <View style={[styles.routeDot, styles.routeDotA]} />
+                <View style={styles.routeStem} />
+                <View style={[styles.routeDot, styles.routeDotB]} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={styles.tripLine}>
+                  <Text style={styles.tripLabel}>{t('pickupLabelShort')}</Text>
+                  <Text style={styles.tripValue} numberOfLines={2}>
+                    {featuredOffer.pickup_address || t('pickup')}
                   </Text>
                 </View>
-                <View style={styles.dutySwitchCol}>
-                  <Text style={styles.dutySwitchLabel}>
-                    {online ? t('youOnline') : t('youOffline')}
+                <View style={styles.tripLine}>
+                  <Text style={styles.tripLabel}>{t('dropoffLabelShort')}</Text>
+                  <Text style={styles.tripValue} numberOfLines={2}>
+                    {featuredOffer.dropoff_address || t('destination')}
                   </Text>
-                  <Switch
-                    value={online}
-                    onValueChange={toggleOnline}
-                    disabled={!canGoOnDuty && !online}
-                    trackColor={{ true: '#16A34A', false: '#ccc' }}
-                    thumbColor="#fff"
+                </View>
+              </View>
+            </View>
+
+            <Text style={styles.fareValue}>
+              {Number(featuredOffer.estimated_price || 0).toLocaleString()} RWF
+              <Text style={styles.fareSoft}> · {t('estimatedFareParen')}</Text>
+            </Text>
+
+            <View style={styles.acceptWrap}>
+              <AcceptBurst trigger={acceptBurst} />
+              <GendaButton
+                title={t('acceptRide')}
+                loading={actionBusy === featuredOffer.id}
+                disabled={!!actionBusy}
+                haptic="medium"
+                onPress={() => acceptRide(featuredOffer)}
+                style={styles.primaryBtn}
+              />
+            </View>
+            <GendaButton
+              title={t('declineRide')}
+              variant="ghost"
+              disabled={!!actionBusy}
+              haptic="light"
+              onPress={() => {
+                hapticLight();
+                declineRide(featuredOffer);
+              }}
+              style={styles.declineBtn}
+              textStyle={styles.declineBtnText}
+            />
+          </View>
+        ) : activeTrip ? (
+          <View style={styles.offerCard}>
+            <Text style={styles.activeHint}>{rideStatusLabel(activeTrip.status, t)}</Text>
+            <Text style={styles.tripValue} numberOfLines={2}>
+              {activeTrip.pickup_address || t('pickup')} →{' '}
+              {activeTrip.dropoff_address || t('destination')}
+            </Text>
+            <GendaButton
+              title={
+                activeTrip.status === 'in_progress' ? t('driveToDestination') : t('goToPickup')
+              }
+              haptic="medium"
+              onPress={() => navigation.navigate('TrackRide', { rideId: activeTrip.id })}
+              style={styles.primaryBtn}
+            />
+          </View>
+        ) : (
+          <View style={styles.idleCard}>
+            <Text style={styles.idleEyebrow}>{t('dutyToday')}</Text>
+            <View style={styles.statsRow}>
+              <View style={styles.stat}>
+                <Text style={styles.statValue}>{done}</Text>
+                <Text style={styles.statLabel}>{t('completed')}</Text>
+              </View>
+              <View style={styles.stat}>
+                <Text style={styles.statValue}>{Number(earnings).toLocaleString()}</Text>
+                <Text style={styles.statLabel}>{t('earnings')}</Text>
+              </View>
+            </View>
+            <Text style={styles.dutyMeta}>
+              {user?.full_name?.split(' ')[0] || t('rider')} · {rider?.plate_number || '—'}
+            </Text>
+            <Text style={styles.dutyHint}>
+              {online
+                ? visibleToPassengers
+                  ? t('waitingNearby')
+                  : t('onlineHintNoGps')
+                : t('goOnlineToReceive')}
+            </Text>
+            {online && nearbyOnline.length > 0 ? (
+              <Text style={styles.nearbyDutyLine}>
+                {nearbyOnline.length} {t('onlineNearbyHint')}
+              </Text>
+            ) : null}
+
+            {online ? (
+              <GendaButton
+                title={t('goOffDuty')}
+                variant="secondary"
+                haptic="light"
+                onPress={() => toggleOnline(false)}
+                style={styles.offDutyBtn}
+              />
+            ) : (
+              <GendaButton
+                title={t('goOnDutyCta')}
+                haptic="medium"
+                disabled={!canGoOnDuty}
+                onPress={() => toggleOnline(true)}
+                style={styles.primaryBtn}
+              />
+            )}
+          </View>
+        )}
+
+        {pendingPackages.length > 0 && !featuredOffer ? (
+          <View style={styles.packageBlock}>
+            <Text style={styles.packageTitle}>{t('packageRequests')}</Text>
+            {pendingPackages.slice(0, 2).map((item) => (
+              <View key={`pkg-${item.id}`} style={styles.packageCard}>
+                <Text style={styles.fareValue}>
+                  {Number(item.estimated_price || 0).toLocaleString()} RWF
+                </Text>
+                <Text style={styles.tripValue} numberOfLines={2}>
+                  {item.pickup_address} → {item.dropoff_address}
+                </Text>
+                <View style={styles.pkgActions}>
+                  <GendaButton
+                    title={t('accept')}
+                    disabled={!!actionBusy}
+                    haptic="medium"
+                    onPress={() =>
+                      runAction(
+                        item.id,
+                        () => deliveryApi.updateStatus(item.id, { status: 'accepted' }),
+                        t('deliveryAccepted')
+                      )
+                    }
+                    style={[styles.primaryBtn, styles.pkgBtn]}
+                  />
+                  <GendaButton
+                    title={t('reject')}
+                    variant="ghost"
+                    disabled={!!actionBusy}
+                    haptic="light"
+                    onPress={() =>
+                      runAction(item.id, () =>
+                        deliveryApi.updateStatus(item.id, { status: 'declined' })
+                      )
+                    }
+                    style={[styles.declineBtn, styles.pkgBtn]}
+                    textStyle={styles.declineBtnText}
                   />
                 </View>
               </View>
+            ))}
+          </View>
+        ) : null}
 
-              <Text style={styles.section}>
-                {t('incomingRequests')}
-                {pendingRequests.length + pendingPackages.length > 0
-                  ? ` (${pendingRequests.length + pendingPackages.length})`
-                  : ''}
-              </Text>
-
-              {!online ? (
-                <Text style={styles.emptyHint}>{t('goOnlineToReceive')}</Text>
-              ) : pendingRequests.length === 0 && pendingPackages.length === 0 ? (
-                <Text style={styles.emptyHint}>{t('noPendingRequests')}</Text>
-              ) : null}
-
-              {pendingRequests.map(renderPendingCard)}
-
-              {pendingPackages.map((item) => (
-                <View key={`pkg-${item.id}`} style={[styles.rideCard, styles.requestCard]}>
-                  <Text style={styles.requestBadgeText}>{t('packageRequests')}</Text>
-                  <Text style={styles.price}>{item.estimated_price} RWF</Text>
-                  <Text style={styles.addr}>
-                    {item.pickup_address} → {item.dropoff_address}
-                  </Text>
-                  <View style={styles.actionRow}>
-                    <TouchableOpacity
-                      style={[styles.bigBtn, styles.acceptBtn]}
-                      disabled={!!actionBusy}
-                      onPress={() =>
-                        runAction(
-                          item.id,
-                          () => deliveryApi.updateStatus(item.id, { status: 'accepted' }),
-                          t('deliveryAccepted')
-                        )
-                      }
-                    >
-                      <Text style={styles.bigBtnText}>{t('accept')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.bigBtn, styles.declineBtn]}
-                      disabled={!!actionBusy}
-                      onPress={() =>
-                        runAction(item.id, () =>
-                          deliveryApi.updateStatus(item.id, { status: 'declined' })
-                        )
-                      }
-                    >
-                      <Text style={styles.bigBtnText}>{t('reject')}</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ))}
-
-              {activeTrips.length > 0 ? (
-                <Text style={[styles.section, { marginTop: 8 }]}>{t('activeTrip')}</Text>
-              ) : null}
-            </>
-          }
-          ListEmptyComponent={
-            activeTrips.length === 0 && pendingRequests.length === 0 ? (
-              <View style={styles.statsRow}>
-                <Stat label={t('completed')} value={String(done)} />
-                <Stat label={t('earnings')} value={`${Number(earnings).toLocaleString()}`} />
-              </View>
-            ) : null
-          }
-          ListFooterComponent={
-            <>
-              {packageJobs
-                .filter((p) => p.status !== 'requested')
-                .map((item) => (
-                  <View key={`pkg-a-${item.id}`} style={styles.rideCard}>
-                    <Text style={styles.meta}>{t('packageRequests')}</Text>
-                    <Text style={styles.price}>{item.estimated_price} RWF</Text>
-                    <Text style={styles.addr}>
-                      {item.pickup_address} → {item.dropoff_address}
-                    </Text>
-                    {item.status === 'accepted' ? (
-                      <TouchableOpacity
-                        style={styles.smallBtn}
-                        onPress={() =>
-                          runAction(item.id, () =>
-                            deliveryApi.updateStatus(item.id, { status: 'picked_up' })
-                          )
-                        }
-                      >
-                        <Text style={styles.smallBtnText}>{t('pickedUp')}</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                    {item.status === 'picked_up' || item.status === 'in_transit' ? (
-                      <TouchableOpacity
-                        style={styles.smallBtn}
-                        onPress={() =>
-                          runAction(item.id, () =>
-                            deliveryApi.updateStatus(item.id, {
-                              status: 'delivered',
-                              confirmation_code: item.confirmation_code,
-                            })
-                          )
-                        }
-                      >
-                        <Text style={styles.smallBtnText}>{t('markDelivered')}</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
-                ))}
-
-              <View style={styles.statsRow}>
-                <Stat label={t('active')} value={String(activeTrips.length)} />
-                <Stat label={t('completed')} value={String(done)} />
-                <Stat label={t('earnings')} value={`${Number(earnings).toLocaleString()}`} />
-              </View>
-              <TouchableOpacity style={styles.wa} onPress={() => openWhatsAppSupport()}>
-                <Text style={styles.waText}>{t('whatsappSupportHint')}</Text>
-              </TouchableOpacity>
-            </>
-          }
-          renderItem={({ item }) => (
-            <View style={styles.rideCard}>
-              <View style={styles.rideTop}>
-                <View>
-                  <Text style={styles.youGet}>{t('youReceive')}</Text>
-                  <Text style={styles.price}>{item.estimated_price} RWF</Text>
-                </View>
-                <Text style={[styles.status, { color: rideStatusColor(item.status) }]}>
-                  {rideStatusLabel(item.status, t)}
-                </Text>
-              </View>
-              <Text style={styles.addr} numberOfLines={2}>
-                {item.pickup_address || t('pickup')} → {item.dropoff_address || t('destination')}
-              </Text>
-              {(item.passenger_name || item.passenger_phone) && (
-                <View style={styles.contactBox}>
-                  <Text style={styles.contactTitle}>{t('passengerWhoRequested')}</Text>
-                  <Text style={styles.contactName}>{item.passenger_name || t('passenger')}</Text>
-                  {item.passenger_phone ? (
-                    <>
-                      <Text style={styles.contactPhone}>
-                        {displayRwandaPhone(item.passenger_phone)}
-                      </Text>
-                      <TouchableOpacity
-                        style={styles.callBtn}
-                        onPress={() => {
-                          const tel = telLink(item.passenger_phone);
-                          if (tel) Linking.openURL(tel);
-                        }}
-                      >
-                        <Text style={styles.callBtnText}>{t('callPassenger')}</Text>
-                      </TouchableOpacity>
-                    </>
-                  ) : null}
-                </View>
-              )}
-
-              {item.status === 'accepted' && (
-                <View style={styles.actionRow}>
-                  <TouchableOpacity
-                    style={[styles.smallBtn, styles.navBtn]}
-                    onPress={() => navigation.navigate('TrackRide', { rideId: item.id })}
-                  >
-                    <Text style={styles.smallBtnText}>{t('navigatePassenger')}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.smallBtn}
-                    onPress={() =>
-                      runAction(item.id, () => rideApi.updateStatus(item.id, 'rider_arrived'))
-                    }
-                    disabled={actionBusy === item.id}
-                  >
-                    <Text style={styles.smallBtnText}>{t('arrived')}</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {item.status === 'rider_arrived' && (
-                <View style={styles.actionRow}>
-                  <TouchableOpacity
-                    style={[styles.smallBtn, styles.navBtn]}
-                    onPress={() => navigation.navigate('TrackRide', { rideId: item.id })}
-                  >
-                    <Text style={styles.smallBtnText}>{t('navigateDestination')}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.smallBtn}
-                    onPress={() =>
-                      runAction(item.id, () => rideApi.updateStatus(item.id, 'in_progress'))
-                    }
-                    disabled={actionBusy === item.id}
-                  >
-                    <Text style={styles.smallBtnText}>{t('startTrip')}</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {item.status === 'in_progress' && (
-                <View style={styles.actionRow}>
-                  <TouchableOpacity
-                    style={[styles.smallBtn, styles.navBtn]}
-                    onPress={() => navigation.navigate('TrackRide', { rideId: item.id })}
-                  >
-                    <Text style={styles.smallBtnText}>{t('navigateDestination')}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.smallBtn}
-                    onPress={() =>
-                      runAction(item.id, async () => {
-                        await rideApi.updateStatus(item.id, 'completed');
-                        showRideEvent({
-                          icon: '🏁',
-                          title: t('tripCompleted'),
-                          body: t('passengerPayYou', { amount: item.estimated_price }),
-                          detail: t('payOutsideAppNote'),
-                          primaryLabel: t('continue'),
-                        });
-                      })
-                    }
-                    disabled={actionBusy === item.id}
-                  >
-                    <Text style={styles.smallBtnText}>{t('endTrip')}</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          )}
-        />
-      </WebPageFrame>
-    </View>
-  );
-}
-
-function Stat({ label, value }) {
-  return (
-    <View style={styles.stat}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
+        <TouchableOpacity style={styles.wa} onPress={() => openWhatsAppSupport()} activeOpacity={0.9}>
+          <FontAwesome5 name="whatsapp" size={16} color="#fff" brand />
+          <Text style={styles.waText}>{t('whatsappSupportHint')}</Text>
+        </TouchableOpacity>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.background },
-  waitingBanner: {
-    backgroundColor: '#FFF7ED',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 14,
-    borderWidth: 1.5,
-    borderColor: '#F59E0B',
+  mapPane: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: Colors.background,
   },
-  waitingTitle: { fontWeight: '800', color: '#9A3412', fontSize: 16 },
-  waitingBody: { color: '#1A1D26', marginTop: 6, fontSize: 14, lineHeight: 21, fontWeight: '600' },
-  bannerBtn: {
-    marginTop: 12,
-    alignSelf: 'flex-start',
-    backgroundColor: Colors.primary,
-    borderRadius: 10,
+  mapFill: { flex: 1, width: '100%', height: '100%' },
+  topBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 8,
     paddingHorizontal: 14,
-    paddingVertical: 8,
   },
-  bannerBtnText: { color: '#fff', fontWeight: '800', fontSize: 13 },
-  dutyBar: {
-    backgroundColor: Colors.primaryDeep,
+  topCard: {
+    backgroundColor: 'rgba(255,255,255,0.96)',
     borderRadius: 18,
-    padding: 14,
-    marginBottom: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dutyBarTitle: { color: '#fff', fontWeight: '800', fontSize: 15 },
-  dutyBarHint: { color: 'rgba(255,255,255,0.92)', fontSize: 12, marginTop: 4, fontWeight: '600' },
-  dutyBarGps: { color: 'rgba(255,255,255,0.7)', fontSize: 11, marginTop: 4, fontWeight: '600' },
-  dutySwitchCol: { alignItems: 'center', gap: 4 },
-  dutySwitchLabel: { color: '#fff', fontSize: 11, fontWeight: '800', textAlign: 'center' },
-  section: { fontSize: 18, fontWeight: '800', color: Colors.onSurface, marginBottom: 10 },
-  emptyHint: {
-    color: Colors.muted,
-    textAlign: 'center',
-    marginBottom: 14,
-    fontWeight: '600',
-    lineHeight: 20,
-  },
-  rideCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 10,
+    alignItems: 'flex-start',
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  requestCard: {
-    borderColor: Colors.secondary,
-    borderWidth: 2,
-    backgroundColor: '#FFFBF5',
-  },
-  requestBadge: { marginBottom: 10 },
-  requestBadgeText: {
+  topTextCol: { flex: 1, paddingRight: 10 },
+  brandMark: {
+    fontSize: 11,
     fontWeight: '800',
-    color: Colors.secondary,
-    fontSize: 13,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
+    letterSpacing: 1.6,
+    color: Colors.primary,
+    marginBottom: 2,
   },
-  countdown: { color: Colors.muted, fontWeight: '700', fontSize: 12, marginTop: 4 },
-  rideTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  youGet: { color: Colors.muted, fontSize: 11, fontWeight: '700', marginBottom: 2 },
-  price: { fontSize: 22, fontWeight: '800', color: Colors.onSurface },
-  status: { fontWeight: '700', fontSize: 12 },
-  meta: { color: Colors.muted, marginTop: 6, fontSize: 13 },
-  addr: { color: Colors.onSurface, marginTop: 8, fontSize: 14, fontWeight: '600', lineHeight: 20 },
-  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 },
-  bigBtn: {
-    flex: 1,
-    minWidth: 120,
-    marginTop: 12,
-    paddingVertical: 14,
+  topTitle: { fontSize: 18, fontWeight: '800', color: Colors.onSurface, letterSpacing: -0.2 },
+  topSubtitle: {
+    marginTop: 4,
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.muted,
+    lineHeight: 18,
+  },
+  topCountdown: {
+    marginTop: 6,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.secondary,
+  },
+  topRight: { alignItems: 'flex-end', gap: 10 },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FACC15',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  badgeLive: { backgroundColor: Colors.success },
+  badgeOnline: { backgroundColor: Colors.primary },
+  badgeNew: { backgroundColor: '#F59E0B' },
+  badgeOff: { backgroundColor: '#94A3B8' },
+  badgeText: { color: '#111827', fontWeight: '800', fontSize: 11 },
+  badgeTextLight: { color: '#fff' },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#fff',
+  },
+  menuFab: {
+    width: 40,
+    height: 40,
     borderRadius: 14,
+    backgroundColor: Colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  sheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    maxHeight: '50%',
+    backgroundColor: Colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: Colors.border,
+    ...elevation(4),
+  },
+  sheetContent: { paddingHorizontal: 16, paddingTop: 8 },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 42,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.border,
+    marginBottom: 14,
+  },
+  alertBanner: {
+    backgroundColor: '#FFF7ED',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  alertTitle: { fontWeight: '800', color: '#9A3412', fontSize: 15 },
+  alertBody: {
+    color: Colors.onSurface,
+    marginTop: 4,
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  alertBtn: {
+    marginTop: 10,
+    alignSelf: 'flex-start',
+    backgroundColor: Colors.primary,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  alertBtnText: { color: '#fff', fontWeight: '800', fontSize: 12 },
+  offerCard: { paddingBottom: 4 },
+  idleCard: { paddingBottom: 4 },
+  idleEyebrow: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    color: Colors.primary,
+    textTransform: 'uppercase',
+    marginBottom: 10,
+  },
+  passengerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+    gap: 12,
+  },
+  passengerAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  acceptBtn: { backgroundColor: '#16A34A' },
-  declineBtn: { backgroundColor: Colors.danger },
-  bigBtnText: { color: '#fff', fontWeight: '800', fontSize: 16 },
-  smallBtn: {
-    marginTop: 12,
-    alignSelf: 'flex-start',
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
+  passengerInitial: { color: '#fff', fontWeight: '800', fontSize: 18 },
+  passengerName: { fontSize: 16, fontWeight: '800', color: Colors.onSurface },
+  passengerPhone: { marginTop: 2, fontSize: 13, fontWeight: '600', color: Colors.muted },
+  callFab: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: Colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  navBtn: { backgroundColor: Colors.secondary },
-  smallBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
-  contactBox: {
-    marginTop: 12,
-    backgroundColor: Colors.primarySoft || '#E8F5EF',
-    borderRadius: 12,
-    padding: 12,
+  routeBlock: { flexDirection: 'row', gap: 12, marginBottom: 4 },
+  routeRail: { width: 14, alignItems: 'center', paddingTop: 6 },
+  routeDot: { width: 10, height: 10, borderRadius: 5 },
+  routeDotA: { backgroundColor: Colors.success },
+  routeDotB: { backgroundColor: Colors.cta },
+  routeStem: {
+    width: 2,
+    flex: 1,
+    minHeight: 28,
+    backgroundColor: Colors.border,
+    marginVertical: 4,
   },
-  contactTitle: {
+  tripLine: { marginBottom: 10 },
+  tripLabel: {
     fontSize: 11,
     fontWeight: '800',
-    color: Colors.primary,
-    letterSpacing: 0.5,
+    color: Colors.muted,
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
-  contactName: { fontSize: 16, fontWeight: '800', color: Colors.onSurface, marginTop: 4 },
-  contactPhone: {
-    marginTop: 6,
-    fontSize: 20,
+  tripValue: {
+    marginTop: 2,
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.onSurface,
+    lineHeight: 20,
+  },
+  fareValue: {
+    marginTop: 4,
+    marginBottom: 14,
+    fontSize: 24,
     fontWeight: '800',
     color: Colors.onSurface,
+    letterSpacing: -0.3,
   },
-  callBtn: {
-    marginTop: 10,
+  fareSoft: { fontSize: 13, fontWeight: '600', color: Colors.muted },
+  acceptWrap: { position: 'relative', marginBottom: 10 },
+  primaryBtn: {
     backgroundColor: Colors.primary,
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
+    borderRadius: 14,
+    marginBottom: 0,
   },
-  callBtnText: { color: '#fff', fontWeight: '800', fontSize: 16 },
-  statsRow: { flexDirection: 'row', gap: 10, marginTop: 16, marginBottom: 12 },
+  declineBtn: {
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: Colors.danger || '#DC2626',
+    backgroundColor: '#fff',
+    marginBottom: 6,
+  },
+  declineBtnText: {
+    color: Colors.danger || '#DC2626',
+    fontWeight: '800',
+    fontSize: 15,
+  },
+  offDutyBtn: {
+    borderRadius: 14,
+    marginTop: 8,
+  },
+  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
   stat: {
     flex: 1,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.primarySoft,
     borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  statValue: { fontSize: 16, fontWeight: '800', color: Colors.primary },
-  statLabel: { color: Colors.muted, fontSize: 11, marginTop: 2, fontWeight: '600' },
+  statValue: { fontSize: 18, fontWeight: '800', color: Colors.primaryDeep },
+  statLabel: { color: Colors.muted, fontSize: 11, marginTop: 3, fontWeight: '700' },
+  dutyMeta: { fontSize: 15, fontWeight: '700', color: Colors.onSurface },
+  dutyHint: {
+    marginTop: 4,
+    marginBottom: 12,
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.muted,
+    lineHeight: 18,
+  },
+  nearbyDutyLine: {
+    marginBottom: 12,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primary,
+    lineHeight: 17,
+  },
+  poiCardWrap: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: '52%',
+    zIndex: 9,
+  },
+  nearbyFab: {
+    position: 'absolute',
+    left: 14,
+    bottom: '52%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(15,23,42,0.9)',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    zIndex: 8,
+  },
+  nearbyFabDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22C55E',
+  },
+  nearbyFabText: { color: '#fff', fontWeight: '800', fontSize: 12 },
+  activeHint: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: Colors.primary,
+    textTransform: 'uppercase',
+    marginBottom: 8,
+    letterSpacing: 0.6,
+  },
+  packageBlock: { marginTop: 8 },
+  packageTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: Colors.muted,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+  packageCard: {
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 10,
+    backgroundColor: Colors.background,
+  },
+  pkgActions: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  pkgBtn: { flex: 1, marginBottom: 0 },
   wa: {
     backgroundColor: Colors.whatsapp,
     borderRadius: 14,
-    paddingVertical: 14,
+    paddingVertical: 13,
     alignItems: 'center',
-    marginBottom: 8,
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+    marginBottom: 4,
   },
-  waText: { color: '#fff', fontWeight: '800', fontSize: 13, textAlign: 'center', paddingHorizontal: 8 },
+  waText: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: 12,
+    textAlign: 'center',
+    maxWidth: '86%',
+  },
 });

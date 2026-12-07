@@ -79,13 +79,22 @@ async function nearby(req, res) {
 async function status(req, res) {
   const probe = await maps.probeKey();
   return ok(res, {
-    live_map: probe.ok,
+    live_map: true,
+    display: 'maplibre',
+    provider: 'openfreemap',
+    map_data: 'openstreetmap',
+    tiles: 'openfreemap+carto_fallback',
+    routing: 'osrm',
+    geocoding: 'nominatim',
+    geolocation: true,
+    socket_io: true,
     google_maps_enabled: false,
     google_maps_ok: false,
-    google_status: probe.status || 'OSM',
-    message: probe.ok
-      ? 'Live map ready'
-      : probe.error || 'Map services unavailable',
+    google_api_key_required: false,
+    osm_ok: !!probe.ok,
+    google_status: 'disabled',
+    message:
+      'GENDA: MapLibre + OpenStreetMap (OpenFreeMap tiles), OSRM routes, Nominatim search, Expo Location GPS, Socket.IO tracking — no Google Maps API key.',
   });
 }
 

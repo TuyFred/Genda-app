@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { View, Text, Image, StyleSheet, TouchableOpacity, Platform, ActivityIndicator } from 'react-native';
+import { View, Text, Image, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Colors } from '../constants/brand';
 import { formatEtaLabel } from '../utils/eta';
 import { mediaUrl } from '../utils/media';
+import { AcceptBurst, GendaButton, hapticSuccess } from '../ui';
 
 const GREEN = '#16A34A';
 
 export default function RiderPreviewPanel({ rider, fare, onRequest, onClose, t, loading }) {
   const [avatarBroken, setAvatarBroken] = useState(false);
+  const [burst, setBurst] = useState(0);
   if (!rider) return null;
   const moto = [rider.brand, rider.model].filter(Boolean).join(' ') || t('moto');
   const etaLabel = formatEtaLabel(rider.etaSeconds || 0, t);
@@ -84,18 +86,21 @@ export default function RiderPreviewPanel({ rider, fare, onRequest, onClose, t, 
         </View>
       </View>
 
-      <TouchableOpacity
-        style={[styles.btn, loading && { opacity: 0.65 }]}
-        onPress={onRequest}
-        disabled={loading}
-        activeOpacity={0.9}
-      >
-        {loading ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.btnText}>{t('requestThisRider').toUpperCase()}</Text>
-        )}
-      </TouchableOpacity>
+      <View style={styles.btnWrap}>
+        <AcceptBurst trigger={burst} />
+        <GendaButton
+          title={t('requestThisRider').toUpperCase()}
+          loading={loading}
+          haptic="medium"
+          onPress={() => {
+            setBurst((n) => n + 1);
+            hapticSuccess();
+            onRequest?.();
+          }}
+          style={styles.btn}
+          textStyle={styles.btnText}
+        />
+      </View>
     </View>
   );
 }
@@ -170,12 +175,15 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   payText: { fontWeight: '700', color: GREEN, fontSize: 13 },
-  btn: {
+  btnWrap: {
     marginTop: 16,
+    position: 'relative',
+    overflow: 'visible',
+  },
+  btn: {
     backgroundColor: GREEN,
     borderRadius: 16,
-    paddingVertical: 16,
-    alignItems: 'center',
+    height: 54,
     ...(Platform.OS === 'web'
       ? { boxShadow: '0 8px 20px rgba(22,163,74,0.28)' }
       : {

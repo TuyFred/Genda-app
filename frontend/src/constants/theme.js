@@ -38,11 +38,29 @@ export const Button = {
   radius: 14,
 };
 
+/** Readable type scale — used by Genda UI kit across screens. */
+export const Typography = {
+  display: { fontSize: 28, fontWeight: '800', letterSpacing: -0.4, lineHeight: 34 },
+  title: { fontSize: 20, fontWeight: '800', letterSpacing: -0.2, lineHeight: 26 },
+  subtitle: { fontSize: 16, fontWeight: '700', lineHeight: 22 },
+  body: { fontSize: 15, fontWeight: '600', lineHeight: 22 },
+  label: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
+  caption: { fontSize: 12, fontWeight: '600', lineHeight: 16 },
+  button: { fontSize: 16, fontWeight: '800', letterSpacing: 0.2 },
+};
+
+/** Passenger mockup map pins — blue pickup, red drop, amber moto */
 export const MapColors = {
-  pickup: BrandColors.primary,
-  dropoff: BrandColors.accent,
+  pickup: '#2563EB',
+  dropoff: '#EF4444',
   passenger: '#3B82F6',
-  rider: BrandColors.success,
+  rider: '#EAB308',
+  route: '#2563EB',
   navigate: BrandColors.secondary,
 };
 

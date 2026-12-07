@@ -161,20 +161,20 @@ async function updatePricing(req, res) {
     }
     const {
       base_fare = 500,
-      per_km = 125,
+      per_km = 130,
       minimum_fare = 500,
       night_fee_percent = 5,
-      max_fare = 5000,
+      max_fare = 8000,
       night_start_hour = 1,
       night_end_hour = 5,
     } = req.body;
 
     const fair = {
       base_fare: clampFareField(base_fare, FARE_LIMITS.baseFare, 500),
-      per_km: clampFareField(per_km, FARE_LIMITS.perKm, 125),
+      per_km: clampFareField(per_km, FARE_LIMITS.perKm, 130),
       minimum_fare: clampFareField(minimum_fare, FARE_LIMITS.minimum, 500),
       night_fee_percent: clampFareField(night_fee_percent, FARE_LIMITS.night, 5),
-      max_fare: clampFareField(max_fare, FARE_LIMITS.maxFare, 5000),
+      max_fare: clampFareField(max_fare, FARE_LIMITS.maxFare, 8000),
       night_start_hour: clampFareField(night_start_hour, FARE_LIMITS.nightHour, 1),
       night_end_hour: clampFareField(night_end_hour, FARE_LIMITS.nightHour, 5),
     };
@@ -276,10 +276,19 @@ async function verifyRider(req, res) {
         ]);
       }
     } else {
-      await query('UPDATE riders SET is_verified = 0, verification_note = ? WHERE id = ?', [
-        verificationNote,
-        req.params.id,
-      ]);
+      try {
+        await query(
+          `UPDATE riders
+           SET is_verified = 0, is_online = 0, admin_force_duty = 0, verification_note = ?
+           WHERE id = ?`,
+          [verificationNote, req.params.id]
+        );
+      } catch {
+        await query('UPDATE riders SET is_verified = 0, verification_note = ? WHERE id = ?', [
+          verificationNote,
+          req.params.id,
+        ]);
+      }
     }
 
     if (rider.user_id) {
@@ -315,8 +324,15 @@ async function verifyRider(req, res) {
     }
 
     if (isVerified) {
+      // Full verify replaces temporary admin force-duty
+      try {
+        await query(`UPDATE riders SET admin_force_duty = 0 WHERE id = ?`, [req.params.id]);
+      } catch {
+        /* column may not exist yet */
+      }
       const io = req.app.get('io');
-      await tryAutoOnlineRider(Number(req.params.id), { io });
+      // Auto On duty when docs complete + approved — passengers nearby can see them with GPS
+      await tryAutoOnlineRider(Number(req.params.id), { io, requireGps: false });
     }
 
     return ok(res, {}, 'Rider verification updated');
@@ -515,9 +531,11 @@ async function liveMap(req, res) {
     try {
       liveTrips = await query(
         `SELECT ri.id, ri.status, ri.offer_status, ri.offer_expires_at, ri.search_expires_at,
-                ri.created_at, ri.pickup_lat, ri.pickup_lng, ri.dropoff_lat, ri.dropoff_lng,
+                ri.created_at, ri.accepted_at, ri.started_at, ri.completed_at,
+                ri.pickup_lat, ri.pickup_lng, ri.dropoff_lat, ri.dropoff_lng,
                 ri.pickup_address, ri.dropoff_address, ri.estimated_price, ri.route_coordinates,
-                ri.passenger_lat, ri.passenger_lng,
+                ri.planned_route_coordinates, ri.passenger_lat, ri.passenger_lng,
+                ri.passenger_location_at, ri.actual_duration_seconds,
                 pu.full_name AS passenger_name, pu.phone AS passenger_phone,
                 ru.full_name AS rider_name, ru.phone AS rider_phone,
                 rd.current_lat AS rider_lat, rd.current_lng AS rider_lng, rd.id AS rider_id,
@@ -568,13 +586,54 @@ async function liveMap(req, res) {
 
     const pendingOffers = liveTrips.filter((t) => t.unanswered).length;
     const awaitingRiderPick = liveTrips.filter((t) => t.request_label === 'needs_another_rider').length;
+    const offlineCount = mapped.filter((r) => Number(r.is_online) !== 1).length;
+    const bookedCount = liveTrips.filter((t) => t.status === 'requested').length;
+    const onTripCount = liveTrips.filter((t) =>
+      ['accepted', 'rider_arrived', 'in_progress'].includes(t.status)
+    ).length;
+
+    // Recently ended — careful history for ops board (last 2 hours)
+    let recentEnded = [];
+    try {
+      recentEnded = await query(
+        `SELECT ri.id, ri.status, ri.created_at, ri.accepted_at, ri.started_at, ri.completed_at,
+                ri.pickup_lat, ri.pickup_lng, ri.dropoff_lat, ri.dropoff_lng,
+                ri.pickup_address, ri.dropoff_address, ri.estimated_price, ri.final_price,
+                ri.route_coordinates, ri.planned_route_coordinates, ri.actual_duration_seconds,
+                pu.full_name AS passenger_name, pu.phone AS passenger_phone,
+                ru.full_name AS rider_name, ru.phone AS rider_phone, rd.id AS rider_id
+         FROM rides ri
+         JOIN users pu ON pu.id = ri.passenger_id
+         LEFT JOIN riders rd ON rd.id = ri.rider_id
+         LEFT JOIN users ru ON ru.id = rd.user_id
+         WHERE ri.status IN ('completed', 'cancelled', 'no_rider')
+           AND COALESCE(ri.completed_at, ri.updated_at, ri.created_at) >= (NOW() - INTERVAL 2 HOUR)
+         ORDER BY COALESCE(ri.completed_at, ri.updated_at, ri.created_at) DESC
+         LIMIT 40`
+      );
+      recentEnded = recentEnded.map((tr) => ({
+        ...tr,
+        route_coordinates: parseRouteCoordinates(tr.route_coordinates),
+        planned_route_coordinates: parseRouteCoordinates(tr.planned_route_coordinates),
+        request_label: tr.status === 'completed' ? 'ended' : tr.status,
+        unanswered: false,
+        ended: true,
+      }));
+    } catch {
+      recentEnded = [];
+    }
 
     return ok(res, {
       riders: mapped,
       live_trips: liveTrips,
+      recent_ended: recentEnded,
       online_count: onlineCount,
+      offline_count: offlineCount,
       free_count: freeCount,
       busy_count: busyCount,
+      booked_count: bookedCount,
+      on_trip_count: onTripCount,
+      ended_count: recentEnded.filter((t) => t.status === 'completed').length,
       pending_offers: pendingOffers,
       awaiting_another_rider: awaitingRiderPick,
       with_gps_count: withGps,
@@ -615,7 +674,7 @@ async function forceRiderOffline(req, res) {
 }
 
 /**
- * Admin/manager: put a verified eligible rider On duty.
+ * Admin/manager: Put rider On duty — works before document verification (force duty).
  * Uses last GPS if available so passengers can see them; otherwise marks online
  * and waits for the rider app to send GPS.
  */
