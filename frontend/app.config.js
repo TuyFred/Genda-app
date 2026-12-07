@@ -10,7 +10,7 @@ export default {
   expo: {
     name: 'GENDA',
     slug: 'genda',
-    version: '1.2.0',
+    version: '1.2.1',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
@@ -50,7 +50,7 @@ export default {
     },
     android: {
       package: 'rw.genda.app',
-      versionCode: 37,
+      versionCode: 38,
       softwareKeyboardLayoutMode: 'resize',
       permissions: [
         'ACCESS_COARSE_LOCATION',
@@ -125,11 +125,10 @@ export default {
         'expo-build-properties',
         {
           android: {
-            // react-native-screens / androidx.core 1.17 require compileSdk >= 36
-            compileSdkVersion: 36,
+            // Expo SDK 58 modules + androidx require compileSdk >= 37
+            compileSdkVersion: 37,
             targetSdkVersion: 36,
             minSdkVersion: 24,
-            buildToolsVersion: '36.0.0',
             newArchEnabled: false,
             enableMinifyInReleaseBuilds: false,
             enableShrinkResourcesInReleaseBuilds: false,
@@ -184,6 +183,6 @@ export default {
     updates: {
       fallbackToCacheTimeout: 0,
     },
-    runtimeVersion: '1.2.0',
+    runtimeVersion: '1.2.1',
   },
 };
