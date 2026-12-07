@@ -10,7 +10,7 @@ export default {
   expo: {
     name: 'GENDA',
     slug: 'genda',
-    version: '1.1.8',
+    version: '1.1.9',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
@@ -50,7 +50,7 @@ export default {
     },
     android: {
       package: 'rw.genda.app',
-      versionCode: 33,
+      versionCode: 36,
       softwareKeyboardLayoutMode: 'resize',
       permissions: [
         'ACCESS_COARSE_LOCATION',
@@ -182,6 +182,6 @@ export default {
     updates: {
       fallbackToCacheTimeout: 0,
     },
-    runtimeVersion: '1.1.8',
+    runtimeversion: '1.1.9',
   },
 };
