@@ -10,7 +10,7 @@ export default {
   expo: {
     name: 'GENDA',
     slug: 'genda',
-    version: '1.1.9',
+    version: '1.2.0',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
@@ -50,13 +50,11 @@ export default {
     },
     android: {
       package: 'rw.genda.app',
-      versionCode: 36,
+      versionCode: 37,
       softwareKeyboardLayoutMode: 'resize',
       permissions: [
         'ACCESS_COARSE_LOCATION',
         'ACCESS_FINE_LOCATION',
-        'FOREGROUND_SERVICE',
-        'FOREGROUND_SERVICE_LOCATION',
         'CAMERA',
         'POST_NOTIFICATIONS',
       ],
@@ -112,7 +110,7 @@ export default {
             'GENDA needs your phone GPS to find nearby moto riders and show your live location on the map.',
           isAndroidBackgroundLocationEnabled: false,
           isIosBackgroundLocationEnabled: false,
-          isAndroidForegroundServiceEnabled: true,
+          isAndroidForegroundServiceEnabled: false,
         },
       ],
       [
@@ -127,10 +125,14 @@ export default {
         'expo-build-properties',
         {
           android: {
-            compileSdkVersion: 35,
-            targetSdkVersion: 35,
+            // react-native-screens / androidx.core 1.17 require compileSdk >= 36
+            compileSdkVersion: 36,
+            targetSdkVersion: 36,
             minSdkVersion: 24,
-            buildToolsVersion: '35.0.0',
+            buildToolsVersion: '36.0.0',
+            newArchEnabled: false,
+            enableMinifyInReleaseBuilds: false,
+            enableShrinkResourcesInReleaseBuilds: false,
             manifestQueries: {
               package: [
                 'com.whatsapp',
@@ -182,6 +184,6 @@ export default {
     updates: {
       fallbackToCacheTimeout: 0,
     },
-    runtimeversion: '1.1.9',
+    runtimeVersion: '1.2.0',
   },
 };
