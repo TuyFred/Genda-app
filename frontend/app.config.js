@@ -127,10 +127,10 @@ export default {
         'expo-build-properties',
         {
           android: {
-            compileSdkVersion: 36,
-            targetSdkVersion: 36,
+            compileSdkVersion: 35,
+            targetSdkVersion: 35,
             minSdkVersion: 24,
-            buildToolsVersion: '36.0.0',
+            buildToolsVersion: '35.0.0',
             manifestQueries: {
               package: [
                 'com.whatsapp',
