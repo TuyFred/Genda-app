@@ -245,6 +245,7 @@ async function tryAutoOnlineRider(riderId, { lat, lng, io, requireGps = false, f
       needs_gps: needsGps,
       visible_to_passengers: visibleToPassengers,
       forced: !!forced,
+      admin_force_duty: forced ? 1 : Number(rider.admin_force_duty) || 0,
       released_offers: released,
     };
     io.emit('rider:status', payload);

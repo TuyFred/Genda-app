@@ -1030,57 +1030,107 @@ export default function TrackRideScreen({ route, navigation }) {
     }
   };
 
+  const goHome = () => {
+    if (choosingAnother && previewRider) {
+      setPreviewRider(null);
+      return;
+    }
+    const homeScreen = user?.role === 'rider' ? 'Duty' : 'Home';
+    try {
+      navigation.navigate('Main', { screen: homeScreen });
+    } catch {
+      if (navigation.canGoBack?.()) navigation.goBack();
+      else navigation.navigate('Main');
+    }
+  };
+
+  const openTripNavigation = async () => {
+    const from = mover || myLoc || pickup;
+    const to = nextStop;
+    if (!to || !Number.isFinite(Number(to.latitude)) || !Number.isFinite(Number(to.longitude))) {
+      showToast?.(t('missingPlaces'), 'error');
+      return;
+    }
+    // Keep GENDA map focused on the live route first
+    try {
+      const points = [from, to, pickup, drop].filter(
+        (p) => Number.isFinite(p?.latitude) && Number.isFinite(p?.longitude)
+      );
+      if (points.length > 1 && mapRef.current?.fitToCoordinates) {
+        mapRef.current.fitToCoordinates(points, {
+          edgePadding: { top: 80, right: 48, bottom: 220, left: 48 },
+          animated: true,
+        });
+      } else {
+        const region = regionFromCoords(to, STREET_DELTA);
+        if (region) mapRef.current?.animateToRegion?.(region);
+      }
+    } catch {
+      /* ignore map focus failures */
+    }
+    const label = headingToPickup ? ride.pickup_address : ride.dropoff_address;
+    const opened = await openGoogleMapsRoute(
+      from?.latitude,
+      from?.longitude,
+      to.latitude,
+      to.longitude,
+      label || (headingToPickup ? t('pickup') : t('destination'))
+    );
+    if (!opened) {
+      showToast?.(t('couldNotOpenMaps') || 'Could not open maps', 'error');
+    }
+  };
+
   return (
     <View style={styles.container}>
       <View style={[styles.trackTopBar, { top: insets.top + 8 }]} pointerEvents="box-none">
         {isRider ? (
-          <View style={[styles.riderStatusCard, elevation(2)]}>
-            <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={styles.riderStatusTitle}>
-                {ride.status === 'completed'
-                  ? t('tripCompleted')
-                  : ride.status === 'in_progress'
-                    ? t('driveToDestination')
-                    : t('goToPickup')}
-              </Text>
-              <Text style={styles.riderStatusSub} numberOfLines={1}>
-                {ride.status === 'completed'
-                  ? t('readyForNextRequest')
-                  : liveEta != null
-                    ? ride.status === 'in_progress'
-                      ? t('minutesRemainingShort', {
-                          n: Math.max(1, Math.round(liveEta / 60)),
-                        })
-                      : t('minutesAwayShort', {
-                          n: Math.max(1, Math.round(liveEta / 60)),
-                        })
-                    : headingText}
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.liveBadge,
-                ride.status === 'completed' && styles.doneBadge,
-              ]}
-            >
-              {ride.status !== 'completed' ? <View style={styles.liveDot} /> : null}
-              <Text style={styles.liveBadgeText}>
-                {ride.status === 'completed' ? 'Done' : 'LIVE'}
-              </Text>
+          <View style={styles.riderTopRow}>
+            <TouchableOpacity style={styles.backBtn} onPress={goHome} activeOpacity={0.85}>
+              <FontAwesome5 name="arrow-left" size={13} color={Colors.primary} />
+              <Text style={styles.backText}>{t('backHome')}</Text>
+            </TouchableOpacity>
+            <View style={[styles.riderStatusCard, elevation(2), { flex: 1 }]}>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={styles.riderStatusTitle}>
+                  {ride.status === 'completed'
+                    ? t('tripCompleted')
+                    : ride.status === 'in_progress'
+                      ? t('driveToDestination')
+                      : t('goToPickup')}
+                </Text>
+                <Text style={styles.riderStatusSub} numberOfLines={1}>
+                  {ride.status === 'completed'
+                    ? t('readyForNextRequest')
+                    : liveEta != null
+                      ? ride.status === 'in_progress'
+                        ? t('minutesRemainingShort', {
+                            n: Math.max(1, Math.round(liveEta / 60)),
+                          })
+                        : t('minutesAwayShort', {
+                            n: Math.max(1, Math.round(liveEta / 60)),
+                          })
+                      : headingText}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.liveBadge,
+                  ride.status === 'completed' && styles.doneBadge,
+                ]}
+              >
+                {ride.status !== 'completed' ? <View style={styles.liveDot} /> : null}
+                <Text style={styles.liveBadgeText}>
+                  {ride.status === 'completed' ? 'Done' : 'LIVE'}
+                </Text>
+              </View>
             </View>
           </View>
         ) : (
           <>
             <TouchableOpacity
               style={styles.backBtn}
-              onPress={() => {
-                if (choosingAnother && previewRider) {
-                  setPreviewRider(null);
-                  return;
-                }
-                if (navigation.canGoBack?.()) navigation.goBack();
-                else navigation.navigate('Main', { screen: 'Home' });
-              }}
+              onPress={goHome}
               activeOpacity={0.85}
             >
               <FontAwesome5 name="arrow-left" size={13} color={Colors.primary} />
@@ -1563,25 +1613,14 @@ export default function TrackRideScreen({ route, navigation }) {
             </TouchableOpacity>
           </View>
         ) : null}
-        {isActive && (mover || pickup) && nextStop && (
-          <TouchableOpacity
-            style={styles.nav}
-            onPress={() =>
-              openGoogleMapsRoute(
-                (mover || myLoc || pickup).latitude,
-                (mover || myLoc || pickup).longitude,
-                nextStop.latitude,
-                nextStop.longitude,
-                headingToPickup ? ride.pickup_address : ride.dropoff_address
-              )
-            }
-          >
+        {isActive && nextStop && (
+          <TouchableOpacity style={styles.nav} onPress={openTripNavigation} activeOpacity={0.9}>
             <Text style={styles.navText}>
               {isRider
                 ? headingToPickup
                   ? t('navigateToPickup')
                   : t('navigateToDrop')
-                : t('followTrip')}
+                : t('navigateDestination') || t('followTrip')}
             </Text>
           </TouchableOpacity>
         )}
@@ -1745,16 +1784,15 @@ export default function TrackRideScreen({ route, navigation }) {
         ) : null}
 
         {isRider && ride.status === 'completed' ? (
-          <TouchableOpacity
-            style={styles.btn}
-            onPress={() => {
-              if (navigation.canGoBack?.()) navigation.goBack();
-              else navigation.navigate('Main', { screen: 'Home' });
-            }}
-          >
+          <TouchableOpacity style={styles.btn} onPress={goHome}>
             <Text style={styles.btnText}>{t('backToDuty')}</Text>
           </TouchableOpacity>
         ) : null}
+
+        <TouchableOpacity style={styles.homeOutline} onPress={goHome} activeOpacity={0.88}>
+          <FontAwesome5 name="home" size={13} color={Colors.primary} style={{ marginRight: 8 }} />
+          <Text style={styles.homeOutlineText}>{t('backHome')}</Text>
+        </TouchableOpacity>
 
         {ride.status === 'completed' && !rated && !isRider ? (
           <View style={styles.rateBox}>
@@ -1974,6 +2012,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   navText: { color: '#fff', fontWeight: '800' },
+  homeOutline: {
+    marginTop: 12,
+    marginBottom: 8,
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    backgroundColor: '#fff',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeOutlineText: { color: Colors.primary, fontWeight: '800', fontSize: 14 },
+  riderTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    width: '100%',
+  },
   callBtn: {
     marginTop: 10,
     backgroundColor: Colors.primarySoft,

@@ -85,7 +85,12 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
     if (errors[k]) setErrors((e) => ({ ...e, [k]: null }));
   };
 
-  const focusScroll = (key) => () => scrollInputIntoView(scrollRef, fieldRefs[key], 24);
+  const focusScroll = (key) => () =>
+    scrollInputIntoView(scrollRef, fieldRefs[key], {
+      topGap: 16,
+      aboveKeyboard: 170,
+      keyboardHeight: 280,
+    });
 
   const flash = (type, text) => {
     setFormMessage({ type, text });
@@ -199,7 +204,7 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
       <View style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.centerWrap}
           pointerEvents="box-none"
           keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 0}
@@ -220,7 +225,7 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
             </TouchableOpacity>
 
             <View style={styles.brandBlock}>
-              <GendaLogo size={mode === 'login' ? 40 : isPhone ? 48 : 56} framed />
+              <GendaLogo size={28} framed />
             </View>
 
             {mode !== 'login' ? (
@@ -431,15 +436,11 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
               <View style={styles.switchRow}>
                 {mode === 'login' ? (
                   <TouchableOpacity onPress={() => setMode('register')}>
-                    <Text style={styles.switchText}>
-                      {t('newHere')} <Text style={styles.switchStrong}>{t('createAccount')}</Text>
-                    </Text>
+                    <Text style={styles.switchStrong}>{t('signUp')}</Text>
                   </TouchableOpacity>
                 ) : (
                   <TouchableOpacity onPress={() => setMode('login')}>
-                    <Text style={styles.switchText}>
-                      {t('haveAccount')} <Text style={styles.switchStrong}>{t('signIn')}</Text>
-                    </Text>
+                    <Text style={styles.switchStrong}>{t('signIn')}</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -452,14 +453,30 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
 }
 
 function Field({ label, error, ...props }) {
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={{ marginBottom: 12 }}>
+    <View style={{ marginBottom: 14 }}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
-        style={[styles.input, error && styles.inputError]}
+        style={[
+          styles.input,
+          focused && styles.inputFocused,
+          error && styles.inputError,
+        ]}
         placeholderTextColor={Colors.muted}
         autoCapitalize="none"
+        underlineColorAndroid="transparent"
+        textAlignVertical="center"
+        selectionColor={Colors.primary}
         {...props}
+        onFocus={(e) => {
+          setFocused(true);
+          props.onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          props.onBlur?.(e);
+        }}
       />
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
@@ -467,22 +484,40 @@ function Field({ label, error, ...props }) {
 }
 
 function PasswordField({ label, value, onChangeText, onFocus, visible, onToggle, error }) {
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={{ marginBottom: 12 }}>
+    <View style={{ marginBottom: 14 }}>
       <Text style={styles.label}>{label}</Text>
-      <View style={[styles.passWrap, error && styles.inputError]}>
+      <View
+        style={[
+          styles.passWrap,
+          focused && styles.inputFocused,
+          error && styles.inputError,
+        ]}
+      >
         <TextInput
           style={styles.passInput}
           value={value}
           onChangeText={onChangeText}
-          onFocus={onFocus}
+          onFocus={(e) => {
+            setFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={() => setFocused(false)}
           placeholder="••••••••"
           placeholderTextColor={Colors.muted}
           secureTextEntry={!visible}
           autoCapitalize="none"
+          underlineColorAndroid="transparent"
+          textAlignVertical="center"
+          selectionColor={Colors.primary}
         />
         <TouchableOpacity onPress={onToggle} style={styles.eyeBtn} hitSlop={10}>
-          <FontAwesome5 name={visible ? 'eye-slash' : 'eye'} size={15} color={Colors.muted} />
+          <FontAwesome5
+            name={visible ? 'eye-slash' : 'eye'}
+            size={15}
+            color={focused ? Colors.primary : Colors.muted}
+          />
         </TouchableOpacity>
       </View>
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -539,18 +574,18 @@ const styles = StyleSheet.create({
   },
   brandBlock: {
     alignItems: 'center',
-    marginBottom: 10,
-    marginTop: 4,
+    marginBottom: 6,
+    marginTop: 2,
   },
   title: {
-    fontSize: 26,
+    fontSize: 22,
     fontWeight: '800',
-    color: Colors.primary,
+    color: Colors.onSurface,
     textAlign: 'center',
     letterSpacing: -0.3,
-    marginBottom: 14,
+    marginBottom: 12,
   },
-  titlePhone: { fontSize: 24 },
+  titlePhone: { fontSize: 20 },
   formMsg: {
     borderRadius: 12,
     paddingVertical: 10,
@@ -575,19 +610,27 @@ const styles = StyleSheet.create({
   formMsgTextOk: { color: '#15803D' },
   formMsgTextError: { color: Colors.danger },
   formScroll: { flexGrow: 0 },
-  formContent: { paddingBottom: 8 },
-  label: { fontSize: 12, fontWeight: '600', color: Colors.muted, marginBottom: 4 },
+  formContent: { paddingBottom: 120 },
+  label: { fontSize: 12, fontWeight: '700', color: Colors.muted, marginBottom: 8 },
   input: {
-    borderBottomWidth: 1.5,
-    borderBottomColor: Colors.primary,
-    paddingHorizontal: 2,
-    paddingVertical: 10,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    borderRadius: 14,
+    backgroundColor: '#F7FAFE',
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
+    minHeight: 54,
     fontSize: 16,
     color: Colors.onSurface,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
+  inputFocused: {
+    borderColor: Colors.primary,
+    backgroundColor: '#FFFFFF',
+  },
   inputError: {
-    borderBottomColor: Colors.danger,
+    borderColor: Colors.danger,
+    backgroundColor: 'rgba(229,72,77,0.04)',
   },
   errorText: {
     marginTop: 6,
@@ -598,19 +641,21 @@ const styles = StyleSheet.create({
   passWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderBottomWidth: 1.5,
-    borderBottomColor: Colors.primary,
-    paddingRight: 4,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    borderRadius: 14,
+    backgroundColor: '#F7FAFE',
+    paddingHorizontal: 14,
+    minHeight: 54,
   },
   passInput: {
     flex: 1,
-    paddingHorizontal: 2,
-    paddingVertical: 10,
+    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
     fontSize: 16,
     color: Colors.onSurface,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
-  eyeBtn: { padding: 8 },
+  eyeBtn: { paddingLeft: 10, paddingVertical: 8 },
   roleRow: {
     flexDirection: 'row',
     backgroundColor: Colors.primarySoft,

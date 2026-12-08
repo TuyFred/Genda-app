@@ -1,13 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  ActivityIndicator,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Image,
 } from 'react-native';
@@ -22,7 +21,7 @@ import { isValidPhone, normalizeE164, looksLikeEmail } from '../utils/phone';
 import PhoneInputField from '../components/PhoneInputField';
 import { scrollInputIntoView } from '../utils/formScroll';
 import { appNavigate } from '../utils/nav';
-import { AnimatedScreen, GendaButton, hapticError, hapticSuccess } from '../ui';
+import { AnimatedScreen, GendaButton, GendaInput, hapticError, hapticSuccess } from '../ui';
 
 function strongEnough(password) {
   const p = String(password || '');
@@ -35,6 +34,7 @@ export default function RegisterScreen({ navigation }) {
   const { showToast } = useToast();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef(null);
+  const focusedRef = useRef(null);
   const fieldRefs = {
     full_name: useRef(null),
     phone: useRef(null),
@@ -53,17 +53,46 @@ export default function RegisterScreen({ navigation }) {
   });
   const [errors, setErrors] = useState({});
   const [agreed, setAgreed] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [banner, setBanner] = useState(null);
+  const [kbHeight, setKbHeight] = useState(0);
   const submitLock = useRef(false);
+  const keyboardOpen = kbHeight > 0;
+
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvt, (e) => {
+      const h = e?.endCoordinates?.height || 0;
+      setKbHeight(h);
+      if (focusedRef.current) {
+        scrollInputIntoView(scrollRef, focusedRef.current, {
+          keyboardHeight: h,
+          topGap: 16,
+          aboveKeyboard: 170,
+        });
+      }
+    });
+    const hide = Keyboard.addListener(hideEvt, () => setKbHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   const set = (key, value) => {
     setForm((f) => ({ ...f, [key]: value }));
     if (errors[key]) setErrors((e) => ({ ...e, [key]: null }));
   };
 
-  const focusScroll = (key) => () => scrollInputIntoView(scrollRef, fieldRefs[key], 28);
+  const focusScroll = (key) => () => {
+    focusedRef.current = fieldRefs[key];
+    scrollInputIntoView(scrollRef, fieldRefs[key], {
+      keyboardHeight: kbHeight,
+      topGap: 16,
+      aboveKeyboard: 170,
+    });
+  };
 
   const validate = () => {
     const next = {};
@@ -81,17 +110,35 @@ export default function RegisterScreen({ navigation }) {
     setErrors(next);
     const first = Object.keys(next)[0];
     if (first && fieldRefs[first]?.current) {
-      scrollInputIntoView(scrollRef, fieldRefs[first], 28);
+      scrollInputIntoView(scrollRef, fieldRefs[first], {
+        keyboardHeight: kbHeight,
+        topGap: 16,
+        aboveKeyboard: 170,
+      });
     }
-    return { ok: Object.keys(next).length === 0, phone };
+    return { ok: Object.keys(next).length === 0, phone, missing: next };
   };
 
   const onSubmit = async () => {
     if (submitLock.current) return;
-    const { ok, phone } = validate();
+    const { ok, phone, missing } = validate();
     if (!ok) {
       hapticError();
-      showToast(t('formCheckFields'), 'error');
+      const needed = Object.keys(missing || {})
+        .filter((k) => k !== 'terms')
+        .map((k) => {
+          if (k === 'full_name') return t('fullName');
+          if (k === 'phone') return t('phone');
+          if (k === 'email') return t('email');
+          if (k === 'password') return t('password');
+          if (k === 'national_id') return t('nationalId');
+          return k;
+        });
+      if (missing?.terms) needed.push(t('termsAndPrivacy'));
+      const hint =
+        t('formRequiredHint', { fields: needed.join(', ') }) ||
+        `${t('formCheckFields')}: ${needed.join(', ')}`;
+      showToast(hint, 'error');
       return;
     }
     submitLock.current = true;
@@ -126,222 +173,255 @@ export default function RegisterScreen({ navigation }) {
 
   return (
     <AnimatedScreen>
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
-    >
-      <ScrollView
-        ref={scrollRef}
-        contentContainerStyle={[
-          styles.scroll,
-          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 36 },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        showsVerticalScrollIndicator={false}
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
-        <TouchableOpacity
-          onPress={() => {
-            if (navigation.canGoBack?.()) navigation.goBack();
-            else navigation.navigate('Landing');
-          }}
-          style={styles.back}
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={[
+            styles.scroll,
+            {
+              paddingTop: keyboardOpen ? insets.top + 6 : insets.top + 16,
+              paddingBottom: Math.max(insets.bottom, 16) + 56 + kbHeight + (keyboardOpen ? 100 : 0),
+            },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          showsVerticalScrollIndicator={false}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         >
-          <Text style={styles.backText}>←</Text>
-        </TouchableOpacity>
-
-        <Image source={require('../../assets/app-logo.png')} style={styles.appIcon} />
-        <Text style={styles.title}>{t('signUp') || 'Sign Up'}</Text>
-
-        {banner ? (
-          <View
-            style={[styles.banner, banner.type === 'error' ? styles.bannerError : styles.bannerOk]}
-          >
-            <Text
-              style={[
-                styles.bannerText,
-                banner.type === 'error' ? styles.bannerTextError : styles.bannerTextOk,
-              ]}
+          {!keyboardOpen ? (
+            <TouchableOpacity
+              onPress={() => {
+                if (navigation.canGoBack?.()) navigation.goBack();
+                else navigation.navigate('Landing');
+              }}
+              style={styles.back}
             >
-              {banner.text}
+              <Text style={styles.backText}>← {t('backHome') || 'Back'}</Text>
+            </TouchableOpacity>
+          ) : null}
+
+          <View style={[styles.hero, keyboardOpen && styles.heroCompact]}>
+            {!keyboardOpen ? (
+              <Image source={require('../../assets/app-logo.png')} style={styles.appIcon} />
+            ) : null}
+            <Text style={[styles.title, keyboardOpen && styles.titleCompact]}>
+              {t('signUp') || 'Sign Up'}
             </Text>
           </View>
-        ) : null}
 
-        <View style={styles.roleRow}>
-          {['passenger', 'rider'].map((r) => {
-            const on = role === r;
-            return (
-              <TouchableOpacity
-                key={r}
-                style={[styles.roleChip, on && styles.roleChipActive]}
-                onPress={() => setRole(r)}
-                activeOpacity={0.88}
+          {banner && !keyboardOpen ? (
+            <View
+              style={[styles.banner, banner.type === 'error' ? styles.bannerError : styles.bannerOk]}
+            >
+              <Text
+                style={[
+                  styles.bannerText,
+                  banner.type === 'error' ? styles.bannerTextError : styles.bannerTextOk,
+                ]}
               >
-                <Text style={[styles.roleText, on && styles.roleTextActive]}>
-                  {r === 'passenger' ? t('passenger') : t('motoRider')}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+                {banner.text}
+              </Text>
+            </View>
+          ) : null}
 
-        {role === 'rider' ? (
-          <View ref={fieldRefs.national_id} collapsable={false}>
-            <Field
-              label={`${t('nationalId')} *`}
-              value={form.national_id}
-              onChangeText={(v) => set('national_id', v)}
-              onFocus={focusScroll('national_id')}
-              keyboardType="number-pad"
-              error={errors.national_id}
-              placeholder={t('nationalIdPlaceholder')}
+          {!keyboardOpen ? (
+            <View style={styles.roleRow}>
+              {['passenger', 'rider'].map((r) => {
+                const on = role === r;
+                return (
+                  <TouchableOpacity
+                    key={r}
+                    style={[styles.roleChip, on && styles.roleChipActive]}
+                    onPress={() => setRole(r)}
+                    activeOpacity={0.88}
+                  >
+                    <Text style={[styles.roleText, on && styles.roleTextActive]}>
+                      {r === 'passenger' ? t('passenger') : t('motoRider')}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {role === 'rider' ? (
+            <View ref={fieldRefs.national_id} collapsable={false} style={styles.fieldBlock}>
+              <GendaInput
+                label={`${t('nationalId')} *`}
+                value={form.national_id}
+                onChangeText={(v) => set('national_id', v)}
+                onFocus={focusScroll('national_id')}
+                keyboardType="number-pad"
+                error={errors.national_id}
+                placeholder={t('nationalIdPlaceholder')}
+              />
+            </View>
+          ) : null}
+
+          <View ref={fieldRefs.full_name} collapsable={false} style={styles.fieldBlock}>
+            <GendaInput
+              label={`${t('fullName')} *`}
+              value={form.full_name}
+              onChangeText={(v) => set('full_name', v)}
+              onFocus={focusScroll('full_name')}
+              error={errors.full_name}
+              placeholder={t('yourName')}
+              autoCapitalize="words"
+              textContentType="name"
+              autoComplete="name"
             />
           </View>
-        ) : null}
 
-        <View ref={fieldRefs.full_name} collapsable={false}>
-          <Field
-            label={`${t('fullName')} *`}
-            value={form.full_name}
-            onChangeText={(v) => set('full_name', v)}
-            onFocus={focusScroll('full_name')}
-            error={errors.full_name}
-            placeholder={t('yourName')}
-            autoCapitalize="words"
-          />
-        </View>
+          <View ref={fieldRefs.phone} collapsable={false} style={styles.fieldBlock}>
+            <PhoneInputField
+              label={`${t('phone')} *`}
+              value={form.phone}
+              onChangeE164={(v) => set('phone', v)}
+              onFocus={focusScroll('phone')}
+              error={errors.phone}
+              t={t}
+            />
+          </View>
 
-        <View ref={fieldRefs.phone} collapsable={false}>
-          <PhoneInputField
-            label={`${t('phone')} *`}
-            value={form.phone}
-            onChangeE164={(v) => set('phone', v)}
-            onFocus={focusScroll('phone')}
-            error={errors.phone}
-            t={t}
-          />
-        </View>
+          <View ref={fieldRefs.email} collapsable={false} style={styles.fieldBlock}>
+            <GendaInput
+              label={`${t('email')} *`}
+              value={form.email}
+              onChangeText={(v) => set('email', v)}
+              onFocus={focusScroll('email')}
+              error={errors.email}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              placeholder="name@email.com"
+              textContentType="emailAddress"
+              autoComplete="email"
+              autoCorrect={false}
+            />
+          </View>
 
-        <View ref={fieldRefs.email} collapsable={false}>
-          <Field
-            label={`${t('email')} *`}
-            value={form.email}
-            onChangeText={(v) => set('email', v)}
-            onFocus={focusScroll('email')}
-            error={errors.email}
-            autoCapitalize="none"
-            keyboardType="email-address"
-            placeholder="name@email.com"
-          />
-        </View>
-
-        <View ref={fieldRefs.password} collapsable={false}>
-          <Text style={styles.label}>{`${t('password')} *`}</Text>
-          <View style={styles.passRow}>
-            <TextInput
-              style={[styles.underline, styles.passInput, errors.password && styles.inputError]}
+          <View ref={fieldRefs.password} collapsable={false} style={styles.fieldBlock}>
+            <GendaInput
+              label={`${t('password')} *`}
               value={form.password}
               onChangeText={(v) => set('password', v)}
               onFocus={focusScroll('password')}
+              error={errors.password}
+              secureTextEntry
               placeholder="••••••••"
-              placeholderTextColor={Colors.muted}
-              secureTextEntry={!showPassword}
-              autoCapitalize="none"
+              textContentType="newPassword"
+              autoComplete="password-new"
             />
-            <TouchableOpacity onPress={() => setShowPassword((s) => !s)} style={styles.eyeBtn}>
-              <FontAwesome5
-                name={showPassword ? 'eye-slash' : 'eye'}
-                size={15}
-                color={Colors.muted}
+          </View>
+
+          {!keyboardOpen ? (
+            <>
+              <TouchableOpacity
+                style={styles.termsRow}
+                onPress={() => {
+                  setAgreed((v) => !v);
+                  if (errors.terms) setErrors((e) => ({ ...e, terms: null }));
+                }}
+                activeOpacity={0.85}
+              >
+                <View style={[styles.check, agreed && styles.checkOn]}>
+                  {agreed ? <FontAwesome5 name="check" size={10} color="#fff" solid /> : null}
+                </View>
+                <Text style={styles.termsText}>
+                  {t('agreeTermsPrefix')}{' '}
+                  <Text
+                    style={styles.termsLink}
+                    onPress={() => appNavigate(navigation, 'PrivacyPolicy')}
+                  >
+                    {t('termsAndPrivacy')}
+                  </Text>
+                </Text>
+              </TouchableOpacity>
+              {errors.terms ? <Text style={styles.errorText}>{errors.terms}</Text> : null}
+
+              <GendaButton
+                title={t('register') || 'Continue'}
+                onPress={onSubmit}
+                loading={loading}
+                haptic="medium"
+                style={styles.btn}
               />
-            </TouchableOpacity>
-          </View>
-          {errors.password ? <Text style={styles.errorText}>{errors.password}</Text> : null}
-        </View>
 
-        <TouchableOpacity
-          style={styles.termsRow}
-          onPress={() => {
-            setAgreed((v) => !v);
-            if (errors.terms) setErrors((e) => ({ ...e, terms: null }));
-          }}
-          activeOpacity={0.85}
-        >
-          <View style={[styles.check, agreed && styles.checkOn]}>
-            {agreed ? <FontAwesome5 name="check" size={10} color="#fff" solid /> : null}
-          </View>
-          <Text style={styles.termsText}>
-            {t('agreeTermsPrefix')}{' '}
-            <Text style={styles.termsLink} onPress={() => appNavigate(navigation, 'PrivacyPolicy')}>
-              {t('termsAndPrivacy')}
-            </Text>
-          </Text>
-        </TouchableOpacity>
-        {errors.terms ? <Text style={styles.errorText}>{errors.terms}</Text> : null}
-
-        <GendaButton
-          title={t('register') || 'Continue'}
-          onPress={onSubmit}
-          loading={loading}
-          haptic="medium"
-          style={styles.btn}
-        />
-
-        <GendaButton
-          title={`${t('haveAccount')} ${t('signIn')}`}
-          variant="muted"
-          haptic="light"
-          onPress={() => navigation.navigate('Login')}
-          style={styles.authLinkBtn}
-          textStyle={styles.link}
-        />
-      </ScrollView>
-    </KeyboardAvoidingView>
+              <GendaButton
+                title={t('signIn')}
+                variant="muted"
+                haptic="light"
+                onPress={() => navigation.navigate('Login')}
+                style={styles.authLinkBtn}
+                textStyle={styles.link}
+              />
+            </>
+          ) : (
+            <GendaButton
+              title={t('register') || 'Continue'}
+              onPress={onSubmit}
+              loading={loading}
+              haptic="medium"
+              style={styles.btn}
+            />
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </AnimatedScreen>
   );
 }
 
-function Field({ label, error, style, ...props }) {
-  return (
-    <View style={{ marginBottom: 4 }}>
-      <Text style={styles.label}>{label}</Text>
-      <TextInput
-        style={[styles.underline, error && styles.inputError, style]}
-        placeholderTextColor={Colors.muted}
-        {...props}
-      />
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff' },
+  container: { flex: 1, backgroundColor: Colors.background },
   scroll: {
     flexGrow: 1,
-    paddingHorizontal: 28,
+    paddingHorizontal: 24,
     width: '100%',
     maxWidth: 440,
     alignSelf: 'center',
   },
-  back: { marginBottom: 4, alignSelf: 'flex-start' },
-  backText: { color: Colors.primary, fontSize: 22, fontWeight: '600' },
-  appIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignSelf: 'center',
+  back: {
     marginBottom: 10,
+    alignSelf: 'flex-start',
+    backgroundColor: Colors.surface,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  backText: { color: Colors.primary, fontSize: 14, fontWeight: '700' },
+  hero: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+  },
+  heroCompact: {
+    paddingVertical: 6,
+    marginBottom: 6,
+  },
+  appIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignSelf: 'center',
+    marginBottom: 8,
   },
   title: {
-    fontSize: 28,
+    fontSize: 22,
     fontWeight: '800',
-    color: Colors.primary,
+    color: Colors.onSurface,
     textAlign: 'center',
-    marginBottom: 16,
   },
+  titleCompact: { fontSize: 18 },
   banner: {
     borderRadius: 12,
     paddingVertical: 10,
@@ -362,38 +442,32 @@ const styles = StyleSheet.create({
   bannerTextError: { color: Colors.danger },
   roleRow: {
     flexDirection: 'row',
-    backgroundColor: Colors.primarySoft,
+    backgroundColor: Colors.surface,
     borderRadius: 999,
     padding: 4,
-    marginBottom: 10,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
   roleChip: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 999,
     alignItems: 'center',
   },
   roleChipActive: { backgroundColor: Colors.cta },
   roleText: { color: Colors.muted, fontWeight: '700', fontSize: 13 },
   roleTextActive: { color: '#fff' },
-  label: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.muted,
-    marginBottom: 4,
-    marginTop: 14,
+  fieldBlock: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 2,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
-  underline: {
-    borderBottomWidth: 1.5,
-    borderBottomColor: Colors.primary,
-    paddingVertical: 10,
-    fontSize: 16,
-    color: Colors.onSurface,
-  },
-  inputError: { borderBottomColor: Colors.danger },
-  passRow: { flexDirection: 'row', alignItems: 'center' },
-  passInput: { flex: 1 },
-  eyeBtn: { padding: 8 },
   errorText: {
     marginTop: 6,
     color: Colors.danger,
@@ -404,7 +478,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
-    marginTop: 16,
+    marginTop: 8,
   },
   check: {
     width: 22,
@@ -433,20 +507,17 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.cta,
     height: 52,
     borderRadius: 999,
-    marginTop: 24,
+    marginTop: 18,
   },
   authLinkBtn: {
-    marginTop: 14,
+    marginTop: 12,
     height: 44,
     backgroundColor: 'transparent',
   },
-  btnText: { color: '#fff', fontSize: 16, fontWeight: '800' },
   link: {
     color: Colors.muted,
     textAlign: 'center',
-    marginTop: 20,
     fontSize: 14,
     fontWeight: '500',
   },
-  linkStrong: { color: Colors.primary, fontWeight: '800' },
 });

@@ -184,8 +184,34 @@ function sqlDateFilter(query = {}, alias = 'created_at') {
 function parseRouteCoordinates(raw) {
   if (!raw) return [];
   try {
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return Array.isArray(parsed) ? parsed : [];
+    let parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    // GeoJSON LineString / Feature
+    if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+      if (Array.isArray(parsed.coordinates)) parsed = parsed.coordinates;
+      else if (parsed.geometry && Array.isArray(parsed.geometry.coordinates)) {
+        parsed = parsed.geometry.coordinates;
+      } else {
+        return [];
+      }
+    }
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((p) => {
+        if (Array.isArray(p) && p.length >= 2) {
+          const lng = Number(p[0]);
+          const lat = Number(p[1]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+          return { latitude: lat, longitude: lng };
+        }
+        if (p && typeof p === 'object') {
+          const lat = Number(p.latitude ?? p.lat);
+          const lng = Number(p.longitude ?? p.lng ?? p.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+          return { latitude: lat, longitude: lng };
+        }
+        return null;
+      })
+      .filter(Boolean);
   } catch {
     return [];
   }

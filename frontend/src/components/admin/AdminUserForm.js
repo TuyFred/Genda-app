@@ -39,7 +39,22 @@ const EMPTY = {
   model: '',
   color: '',
   moto_info: '',
+  subscription_status: 'active',
+  subscription_expires_at: '',
+  admin_free_access: false,
+  plan_id: '',
 };
+
+function toDateInput(value) {
+  if (!value) return '';
+  try {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+    return d.toISOString().slice(0, 10);
+  } catch {
+    return String(value).slice(0, 10);
+  }
+}
 
 const RIDER_DOC_KINDS = [
   { kind: 'avatar', labelKey: 'profilePhoto' },
@@ -66,11 +81,17 @@ export default function AdminUserForm({ visible, user, actorRole, t, onClose, on
   const [busyKind, setBusyKind] = useState(null);
   const [pending, setPending] = useState({});
   const [savedDocs, setSavedDocs] = useState({});
+  const [plans, setPlans] = useState([]);
+  const [assigningPlan, setAssigningPlan] = useState(false);
   const isEdit = !!user?.id;
 
   useEffect(() => {
     if (!visible) return;
     setPending({});
+    adminApi
+      .plans({ limit: 50 })
+      .then(({ data }) => setPlans(data?.data?.plans || data?.data || []))
+      .catch(() => setPlans([]));
     if (user) {
       setForm({
         ...EMPTY,
@@ -87,6 +108,10 @@ export default function AdminUserForm({ visible, user, actorRole, t, onClose, on
         model: user.model || '',
         color: user.color || '',
         moto_info: user.moto_info || '',
+        subscription_status: user.subscription_status || 'active',
+        subscription_expires_at: toDateInput(user.rider_expires_at || user.subscription_expires_at),
+        admin_free_access: !!(user.rider_free || user.admin_free_access),
+        plan_id: '',
       });
       setSavedDocs(docsFromUser(user));
       adminApi
@@ -108,6 +133,9 @@ export default function AdminUserForm({ visible, user, actorRole, t, onClose, on
             model: u.model || f.model,
             color: u.color || f.color,
             moto_info: u.moto_info || f.moto_info,
+            subscription_status: u.subscription_status || f.subscription_status || 'active',
+            subscription_expires_at: toDateInput(u.rider_expires_at || u.subscription_expires_at),
+            admin_free_access: !!(u.rider_free || u.admin_free_access),
           }));
           setSavedDocs(docsFromUser(u));
         })
@@ -256,7 +284,14 @@ export default function AdminUserForm({ visible, user, actorRole, t, onClose, on
     const doSave = async () => {
       setSaving(true);
       try {
-        const payload = { ...form, phone };
+        const payload = {
+          ...form,
+          phone,
+          admin_free_access: !!form.admin_free_access,
+          subscription_expires_at: form.subscription_expires_at || null,
+          subscription_status: form.subscription_status || 'active',
+        };
+        delete payload.plan_id;
         if (isEdit && !payload.password) delete payload.password;
         let userId = user?.id;
         let resultMsg = t('userSaved');
@@ -264,10 +299,17 @@ export default function AdminUserForm({ visible, user, actorRole, t, onClose, on
           const { data } = await adminApi.updateUser(user.id, payload);
           if (data?.message) resultMsg = data.message;
           if (roleChanged) resultMsg = t('roleChangedTo', { role: roleLabel(form.role) });
+          if (form.plan_id && user?.id) {
+            await adminApi.assignPlan(user.id, Number(form.plan_id), !!form.admin_free_access);
+            resultMsg = t('subscriptionSaved') || 'Subscription saved';
+          }
         } else {
           const { data } = await adminApi.createUser(payload);
           userId = data?.data?.id;
           resultMsg = t('userCreatedWithRole', { role: roleLabel(form.role) });
+          if (userId && form.plan_id) {
+            await adminApi.assignPlan(userId, Number(form.plan_id), !!form.admin_free_access);
+          }
         }
         if (userId) {
           const kinds = Object.keys(pending);
@@ -305,6 +347,33 @@ export default function AdminUserForm({ visible, user, actorRole, t, onClose, on
       return;
     }
     await doSave();
+  };
+
+  const assignSelectedPlan = async () => {
+    if (!isEdit || !user?.id || !form.plan_id) {
+      Alert.alert(t('error'), t('selectPlanFirst') || 'Select a plan first');
+      return;
+    }
+    setAssigningPlan(true);
+    try {
+      const { data } = await adminApi.assignPlan(
+        user.id,
+        Number(form.plan_id),
+        !!form.admin_free_access
+      );
+      const ends = data?.data?.ends_at ? toDateInput(data.data.ends_at) : form.subscription_expires_at;
+      setForm((f) => ({
+        ...f,
+        subscription_status: 'active',
+        subscription_expires_at: ends,
+      }));
+      Alert.alert(t('saved'), data?.message || t('subscriptionSaved') || 'Plan assigned');
+      onSaved?.();
+    } catch (err) {
+      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+    } finally {
+      setAssigningPlan(false);
+    }
   };
 
   const previewUri = (kind) => {
@@ -426,6 +495,89 @@ export default function AdminUserForm({ visible, user, actorRole, t, onClose, on
 
             {form.role === 'rider' ? (
               <>
+                <Text style={styles.section}>{t('riderSubscription') || 'Rider subscription'}</Text>
+                <Text style={styles.hint}>
+                  {t('adminSubscriptionHint') ||
+                    'Edit status and expiry, then Save. Or pick a plan and Assign.'}
+                </Text>
+                <Text style={styles.label}>{t('subscriptionStatus') || 'Status'}</Text>
+                <View style={styles.chips}>
+                  {['active', 'trial', 'expired', 'blocked'].map((st) => (
+                    <TouchableOpacity
+                      key={st}
+                      style={[styles.chip, form.subscription_status === st && styles.chipOn]}
+                      onPress={() => set('subscription_status', st)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          form.subscription_status === st && styles.chipTextOn,
+                        ]}
+                      >
+                        {st}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Field
+                  label={t('trialOrSubUntil') || 'Active until (YYYY-MM-DD)'}
+                  value={form.subscription_expires_at}
+                  onChange={(v) => set('subscription_expires_at', v)}
+                />
+                <TouchableOpacity
+                  style={[styles.chip, form.admin_free_access && styles.chipOn, { marginBottom: 10 }]}
+                  onPress={() => set('admin_free_access', !form.admin_free_access)}
+                >
+                  <Text
+                    style={[styles.chipText, form.admin_free_access && styles.chipTextOn]}
+                  >
+                    {form.admin_free_access
+                      ? t('freeAccessGranted') || 'Free access ON'
+                      : t('freeAccess') || 'Free access OFF'}
+                  </Text>
+                </TouchableOpacity>
+                {isEdit && plans.length ? (
+                  <>
+                    <Text style={styles.label}>{t('assignPlan') || 'Assign plan'}</Text>
+                    <View style={styles.chips}>
+                      {plans
+                        .filter((p) => p.is_active !== 0 && p.is_active !== false)
+                        .map((p) => (
+                          <TouchableOpacity
+                            key={p.id}
+                            style={[
+                              styles.chip,
+                              String(form.plan_id) === String(p.id) && styles.chipOn,
+                            ]}
+                            onPress={() => set('plan_id', String(p.id))}
+                          >
+                            <Text
+                              style={[
+                                styles.chipText,
+                                String(form.plan_id) === String(p.id) && styles.chipTextOn,
+                              ]}
+                            >
+                              {p.name} · {p.amount} RWF / {p.duration_days}d
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.resetBtn, { marginBottom: 12 }]}
+                      onPress={assignSelectedPlan}
+                      disabled={assigningPlan || !form.plan_id}
+                    >
+                      {assigningPlan ? (
+                        <ActivityIndicator color={Colors.primary} />
+                      ) : (
+                        <Text style={styles.resetBtnText}>
+                          {t('assignPlanNow') || 'Assign selected plan'}
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  </>
+                ) : null}
+
                 <Field label={`${t('nationalId')} *`} value={form.national_id} onChange={(v) => set('national_id', v)} />
                 <Field
                   label={`${t('licenseNumber')} *`}

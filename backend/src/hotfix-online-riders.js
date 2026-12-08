@@ -95,7 +95,8 @@ async function findMatchable(lat, lng, radiusKm, excludeIds = []) {
        AND u.is_active = 1
        AND IFNULL(r.subscription_status, '') <> 'blocked'
        AND (
-         IFNULL(r.admin_free_access, 0) = 1
+         IFNULL(r.admin_force_duty, 0) = 1
+         OR IFNULL(r.admin_free_access, 0) = 1
          OR (r.subscription_expires_at IS NOT NULL AND r.subscription_expires_at >= NOW())
        )
        AND r.id NOT IN (

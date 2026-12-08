@@ -1,5 +1,14 @@
 import React, { useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Animated,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { FontAwesome5 } from '@expo/vector-icons';
 import { Colors } from '../constants/brand';
 import { Radius, Typography } from '../constants/theme';
 
@@ -10,24 +19,44 @@ export default function GendaInput({
   inputStyle,
   onFocus,
   onBlur,
+  secureTextEntry,
+  right,
   ...rest
 }) {
   const [focused, setFocused] = useState(false);
+  const [reveal, setReveal] = useState(false);
   const ring = useRef(new Animated.Value(0)).current;
+  const isSecure = !!secureTextEntry;
+  const hide = isSecure && !reveal;
 
   const borderColor = ring.interpolate({
     inputRange: [0, 1],
     outputRange: [error ? Colors.danger : Colors.border, error ? Colors.danger : Colors.primary],
   });
+  const bgColor = ring.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#F7FAFE', '#FFFFFF'],
+  });
 
   return (
     <View style={[styles.wrap, style]}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
-      <Animated.View style={[styles.field, { borderColor }]}>
+      <Animated.View
+        style={[
+          styles.field,
+          focused && styles.fieldFocused,
+          error && styles.fieldError,
+          { borderColor, backgroundColor: bgColor },
+        ]}
+      >
         <TextInput
           {...rest}
+          secureTextEntry={hide}
           style={[styles.input, inputStyle]}
           placeholderTextColor={Colors.muted}
+          underlineColorAndroid="transparent"
+          textAlignVertical="center"
+          selectionColor={Colors.primary}
           onFocus={(e) => {
             setFocused(true);
             Animated.timing(ring, {
@@ -47,9 +76,25 @@ export default function GendaInput({
             onBlur?.(e);
           }}
         />
+        {isSecure ? (
+          <TouchableOpacity
+            onPress={() => setReveal((v) => !v)}
+            style={styles.eyeBtn}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={reveal ? 'Hide password' : 'Show password'}
+          >
+            <FontAwesome5
+              name={reveal ? 'eye-slash' : 'eye'}
+              size={15}
+              color={focused ? Colors.primary : Colors.muted}
+            />
+          </TouchableOpacity>
+        ) : right ? (
+          <View style={styles.rightSlot}>{right}</View>
+        ) : null}
       </Animated.View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      {focused && !error ? <View style={styles.focusHint} /> : null}
     </View>
   );
 }
@@ -59,28 +104,51 @@ const styles = StyleSheet.create({
   label: {
     ...Typography.label,
     color: Colors.muted,
-    marginBottom: 6,
+    marginBottom: 8,
   },
   field: {
     borderWidth: 1.5,
     borderRadius: Radius.md,
-    backgroundColor: '#F8FBFF',
     paddingHorizontal: 14,
-    minHeight: 52,
-    justifyContent: 'center',
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  fieldFocused: {
+    ...Platform.select({
+      ios: {
+        shadowColor: Colors.primary,
+        shadowOpacity: 0.16,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+      },
+      android: { elevation: 2 },
+      default: {},
+    }),
+  },
+  fieldError: {
+    backgroundColor: 'rgba(229,72,77,0.04)',
   },
   input: {
     ...Typography.body,
+    flex: 1,
     color: Colors.onSurface,
-    paddingVertical: 12,
+    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
+    fontSize: 16,
+    lineHeight: 22,
+    ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
+  },
+  eyeBtn: {
+    paddingLeft: 10,
+    paddingVertical: 8,
+  },
+  rightSlot: {
+    marginLeft: 8,
   },
   error: {
     marginTop: 6,
     color: Colors.danger,
     fontSize: 12,
     fontWeight: '700',
-  },
-  focusHint: {
-    height: 0,
   },
 });

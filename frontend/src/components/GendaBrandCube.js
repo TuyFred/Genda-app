@@ -3,12 +3,15 @@ import {
   AccessibilityInfo,
   Animated,
   Easing,
+  Platform,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
 import { Colors } from '../constants/brand';
+
+const NATIVE = Platform.OS !== 'web';
 
 const WORDS = ['SAFE', 'FAST', 'NEAR', 'RIDE', 'TRACK', 'GO'];
 
@@ -79,7 +82,7 @@ export default function GendaBrandCube() {
       toValue: 1,
       duration: 720,
       easing: Easing.inOut(Easing.cubic),
-      useNativeDriver: true,
+      useNativeDriver: NATIVE,
     }).start(({ finished }) => {
       running.current = false;
       if (!finished) return;
@@ -88,12 +91,12 @@ export default function GendaBrandCube() {
         Animated.timing(settle, {
           toValue: 1,
           duration: 90,
-          useNativeDriver: true,
+          useNativeDriver: NATIVE,
         }),
         Animated.timing(settle, {
           toValue: 0,
           duration: 140,
-          useNativeDriver: true,
+          useNativeDriver: NATIVE,
         }),
       ]).start();
     });

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import { Animated, Platform, StyleSheet, View } from 'react-native';
 import { Colors } from '../constants/brand';
+
+const NATIVE = Platform.OS !== 'web';
 
 /** Brief success flash behind Accept / Book CTAs. */
 export default function AcceptBurst({ trigger = 0 }) {
@@ -15,12 +17,12 @@ export default function AcceptBurst({ trigger = 0 }) {
       Animated.timing(scale, {
         toValue: 1.35,
         duration: 360,
-        useNativeDriver: true,
+        useNativeDriver: NATIVE,
       }),
       Animated.timing(opacity, {
         toValue: 0,
         duration: 360,
-        useNativeDriver: true,
+        useNativeDriver: NATIVE,
       }),
     ]).start();
   }, [trigger, opacity, scale]);

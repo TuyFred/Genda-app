@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet } from 'react-native';
+import { Animated, Platform, StyleSheet } from 'react-native';
 import { Colors } from '../constants/brand';
 import { Radius, elevation } from '../constants/theme';
+
+const NATIVE = Platform.OS !== 'web';
 
 export default function GendaCard({ children, style, enter = true, padded = true }) {
   const opacity = useRef(new Animated.Value(enter ? 0 : 1)).current;
@@ -13,12 +15,12 @@ export default function GendaCard({ children, style, enter = true, padded = true
       Animated.timing(opacity, {
         toValue: 1,
         duration: 240,
-        useNativeDriver: true,
+        useNativeDriver: NATIVE,
       }),
       Animated.timing(translateY, {
         toValue: 0,
         duration: 240,
-        useNativeDriver: true,
+        useNativeDriver: NATIVE,
       }),
     ]).start();
   }, [enter, opacity, translateY]);
@@ -44,7 +46,7 @@ export function PulseHighlight({ active, children, style }) {
   useEffect(() => {
     Animated.spring(scale, {
       toValue: active ? 1.012 : 1,
-      useNativeDriver: true,
+      useNativeDriver: NATIVE,
       friction: 7,
       tension: 120,
     }).start();

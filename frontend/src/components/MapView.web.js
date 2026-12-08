@@ -55,33 +55,41 @@ function applyGendaBlue(map) {
 }
 
 function ensureRouteLayer(map) {
-  if (map.getSource('genda-routes')) return;
-  map.addSource('genda-routes', {
-    type: 'geojson',
-    data: { type: 'FeatureCollection', features: [] },
-  });
-  map.addLayer({
-    id: 'genda-routes-outline',
-    type: 'line',
-    source: 'genda-routes',
-    paint: {
-      'line-color': '#1A3A6B',
-      'line-width': 8,
-      'line-opacity': 0.3,
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  });
-  map.addLayer({
-    id: 'genda-routes-line',
-    type: 'line',
-    source: 'genda-routes',
-    paint: {
-      'line-color': ['get', 'color'],
-      'line-width': ['get', 'width'],
-      'line-opacity': 0.95,
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  });
+  if (!map || typeof map.getSource !== 'function') return false;
+  try {
+    // Style must be loaded — otherwise getSource throws / style is undefined.
+    if (typeof map.isStyleLoaded === 'function' && !map.isStyleLoaded()) return false;
+    if (map.getSource('genda-routes')) return true;
+    map.addSource('genda-routes', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'genda-routes-outline',
+      type: 'line',
+      source: 'genda-routes',
+      paint: {
+        'line-color': '#1A3A6B',
+        'line-width': 8,
+        'line-opacity': 0.3,
+      },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    });
+    map.addLayer({
+      id: 'genda-routes-line',
+      type: 'line',
+      source: 'genda-routes',
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': ['get', 'width'],
+        'line-opacity': 0.95,
+      },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const POI_KIND_SET = new Set([
@@ -100,10 +108,17 @@ const POI_KIND_SET = new Set([
   'restaurant',
 ]);
 
+function validLngLat(lng, lat) {
+  return Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+}
+
 function pinEl(color, label, kind, title) {
   if (kind === 'rider') {
     const d = document.createElement('div');
     d.className = 'genda-moto';
+    if (color) d.style.background = color;
+    // Soft pulse for free/online green fleet pins
+    if (!color || String(color).toLowerCase() === '#22c55e') d.classList.add('pulse');
     d.textContent = String(label || '▶').slice(0, 2);
     return d;
   }
@@ -142,7 +157,9 @@ function injectPinCss() {
   style.textContent = `
     .maplibregl-ctrl-attrib { display: none !important; }
     .genda-pin{width:28px;height:28px;border-radius:14px;color:#fff;font:800 11px/28px system-ui,sans-serif;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.28);border:2px solid #fff;cursor:pointer}
-    .genda-moto{width:34px;height:34px;border-radius:17px;background:#EAB308;color:#111;font:800 14px/34px system-ui,sans-serif;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.28);border:2px solid #fff;cursor:pointer}
+    .genda-moto{width:34px;height:34px;border-radius:17px;background:#EAB308;color:#fff;font:800 14px/34px system-ui,sans-serif;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.28);border:2px solid #fff;cursor:pointer}
+    .genda-moto.pulse{animation:genda-pulse 1.8s ease-out infinite}
+    @keyframes genda-pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.5)}70%{box-shadow:0 0 0 14px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
     .user-dot{width:16px;height:16px;border-radius:8px;background:${Colors.primary};border:3px solid #fff;box-shadow:0 0 0 6px rgba(59,125,216,.22)}
     .genda-poi-wrap{display:flex;flex-direction:column;align-items:center;transform:translateY(-6px);cursor:pointer}
     .genda-poi-label{margin-top:3px;max-width:110px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.94);color:#1A3A6B;font:700 10px/1.2 "DM Sans",system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.18);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
@@ -184,9 +201,23 @@ const MapView = forwardRef(function MapView(
       const map = mapRef.current;
       if (!map || !coords?.length) return;
       const bounds = new maplibregl.LngLatBounds();
-      coords.forEach((c) => bounds.extend([c.longitude, c.latitude]));
+      let n = 0;
+      coords.forEach((c) => {
+        const lng = Number(c?.longitude);
+        const lat = Number(c?.latitude);
+        if (!validLngLat(lng, lat)) return;
+        bounds.extend([lng, lat]);
+        n += 1;
+      });
+      if (!n) return;
+      const pad = opts.edgePadding || {};
       map.fitBounds(bounds, {
-        padding: 40,
+        padding: {
+          top: Number(pad.top) || 48,
+          right: Number(pad.right) || 48,
+          bottom: Number(pad.bottom) || 48,
+          left: Number(pad.left) || 48,
+        },
         animate: opts.animated !== false,
         maxZoom: 17,
       });
@@ -226,6 +257,16 @@ const MapView = forwardRef(function MapView(
       map.on('style.load', () => {
         applyGendaBlue(map);
         ensureRouteLayer(map);
+      });
+      // Suppress OSM sprite icon gaps (gate, office, atm, …) with 1×1 placeholders.
+      map.on('styleimagemissing', (e) => {
+        try {
+          const id = e?.id;
+          if (!id || map.hasImage(id)) return;
+          map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) });
+        } catch {
+          /* ignore */
+        }
       });
       map.on('error', () => {
         if (cancelled || booted) return;
@@ -374,17 +415,25 @@ export function Marker({
 
   useEffect(() => {
     if (!ctx?.ready || !ctx.map || !coordinate) return undefined;
+    const lng = Number(coordinate.longitude);
+    const lat = Number(coordinate.latitude);
+    if (!validLngLat(lng, lat)) return undefined;
     const map = ctx.map;
     const color = pinColor || Colors.primary;
-    const marker = new maplibregl.Marker({
-      element: pinEl(
-        color,
-        label || (kind === 'pickup' ? 'A' : kind === 'drop' ? 'B' : kind === 'rider' ? '▶' : '•'),
-        kind,
-        title
-      ),
-      anchor: POI_KIND_SET.has(kind) || title ? 'bottom' : 'center',
-    }).setLngLat([coordinate.longitude, coordinate.latitude]);
+    let marker;
+    try {
+      marker = new maplibregl.Marker({
+        element: pinEl(
+          color,
+          label || (kind === 'pickup' ? 'A' : kind === 'drop' ? 'B' : kind === 'rider' ? '▶' : '•'),
+          kind,
+          title
+        ),
+        anchor: POI_KIND_SET.has(kind) || title ? 'bottom' : 'center',
+      }).setLngLat([lng, lat]);
+    } catch {
+      return undefined;
+    }
 
     const tip = [title, description].filter(Boolean).join('\n');
     if (tip) {
@@ -394,10 +443,7 @@ export function Marker({
       e.stopPropagation();
       onPressRef.current?.({
         nativeEvent: {
-          coordinate: {
-            latitude: coordinate.latitude,
-            longitude: coordinate.longitude,
-          },
+          coordinate: { latitude: lat, longitude: lng },
         },
       });
     });
@@ -413,7 +459,14 @@ export function Marker({
 
   useEffect(() => {
     if (!markerRef.current || !coordinate) return;
-    markerRef.current.setLngLat([coordinate.longitude, coordinate.latitude]);
+    const lng = Number(coordinate.longitude);
+    const lat = Number(coordinate.latitude);
+    if (!validLngLat(lng, lat)) return;
+    try {
+      markerRef.current.setLngLat([lng, lat]);
+    } catch {
+      /* ignore */
+    }
   }, [coordinate?.latitude, coordinate?.longitude]);
 
   return null;
@@ -432,7 +485,13 @@ export function Polyline({
   useEffect(() => {
     if (!ctx?.ready || !ctx.map || coordinates.length < 2) return undefined;
     const map = ctx.map;
-    ensureRouteLayer(map);
+    const bag = ctx.polyRef.current;
+
+    const safeCoords = coordinates
+      .map((c) => [Number(c.longitude), Number(c.latitude)])
+      .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat));
+    if (safeCoords.length < 2) return undefined;
+
     const feature = {
       type: 'Feature',
       properties: {
@@ -443,18 +502,40 @@ export function Polyline({
       },
       geometry: {
         type: 'LineString',
-        coordinates: coordinates.map((c) => [c.longitude, c.latitude]),
+        coordinates: safeCoords,
       },
     };
-    const bag = ctx.polyRef.current;
-    bag.features = [...(bag.features || []).filter((f) => f.properties?.id !== id), feature];
-    const src = map.getSource('genda-routes');
-    if (src) src.setData({ type: 'FeatureCollection', features: bag.features });
+
+    const paint = () => {
+      if (!ensureRouteLayer(map)) return false;
+      bag.features = [...(bag.features || []).filter((f) => f.properties?.id !== id), feature];
+      try {
+        const src = map.getSource('genda-routes');
+        if (src) src.setData({ type: 'FeatureCollection', features: bag.features });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    paint();
+    // Always re-paint after style reload (raster fallback / theme swap).
+    const onStyle = () => {
+      paint();
+    };
+    map.on('style.load', onStyle);
 
     return () => {
+      map.off('style.load', onStyle);
       bag.features = (bag.features || []).filter((f) => f.properties?.id !== id);
-      const s = map.getSource('genda-routes');
-      if (s) s.setData({ type: 'FeatureCollection', features: bag.features });
+      try {
+        if (ensureRouteLayer(map)) {
+          const s = map.getSource('genda-routes');
+          if (s) s.setData({ type: 'FeatureCollection', features: bag.features });
+        }
+      } catch {
+        /* ignore */
+      }
     };
   }, [ctx?.ready, ctx?.map, pathKey, strokeColor, strokeWidth, dashed, id]);
 

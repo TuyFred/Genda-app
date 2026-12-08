@@ -39,8 +39,8 @@ async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, exclude
   await ensureRiderForceDutyColumn().catch(() => {});
   await releaseExpiredOffersGlobal();
 
-  // Keep On-duty riders with a pin visible even if the last GPS tick was delayed.
-  const freshMinutes = Math.max(Number(GPS_FRESH_MINUTES) || 120, 360);
+  // Must match book / assertRiderAvailable (GPS_FRESH_MINUTES) or nearby shows riders that book rejects.
+  const freshMinutes = Number(GPS_FRESH_MINUTES) || 120;
 
   let sql = `
     SELECT
@@ -76,7 +76,8 @@ async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, exclude
       AND r.current_lng IS NOT NULL
       AND u.is_active = 1
       AND (
-        IFNULL(r.admin_free_access, 0) = 1
+        IFNULL(r.admin_force_duty, 0) = 1
+        OR IFNULL(r.admin_free_access, 0) = 1
         OR (
           r.subscription_expires_at IS NOT NULL
           AND r.subscription_expires_at >= NOW()
@@ -184,7 +185,8 @@ async function countMatchableOnline(excludeIds = []) {
       AND r.current_lng IS NOT NULL
       AND u.is_active = 1
       AND (
-        IFNULL(r.admin_free_access, 0) = 1
+        IFNULL(r.admin_force_duty, 0) = 1
+        OR IFNULL(r.admin_free_access, 0) = 1
         OR (r.subscription_expires_at IS NOT NULL AND r.subscription_expires_at >= NOW())
       )
       AND IFNULL(r.subscription_status, '') <> 'blocked'
@@ -282,9 +284,11 @@ async function explainRiderVisibility(riderId) {
   if (row.current_lat == null || row.current_lng == null) reasons.push('no_gps');
   if (!row.vehicle_id) reasons.push('no_vehicle');
   if (String(row.subscription_status || '').toLowerCase() === 'blocked') reasons.push('blocked');
+  const forceDuty = Number(row.admin_force_duty) === 1;
   const free = Number(row.admin_free_access) === 1;
   const expOk = row.subscription_expires_at && new Date(row.subscription_expires_at) >= new Date();
-  if (!free && !expOk) reasons.push('subscription_expired');
+  // Admin force-duty riders stay visible without subscription
+  if (!forceDuty && !free && !expOk) reasons.push('subscription_expired');
   if (row.busy_ride_id) reasons.push('busy_on_trip');
 
   const visible = reasons.length === 0;

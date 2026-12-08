@@ -16,7 +16,7 @@ const { privacyHtml, termsHtml } = require('./legalPages');
 const { seedIfEmpty } = require('./config/seed');
 const { isConfigured: brevoReady } = require('./services/emailService');
 
-const API_VERSION = '1.5.6';
+const API_VERSION = '1.5.11';
 const appRoot = path.join(__dirname, '..');
 const publicRoot = path.join(appRoot, 'public');
 const webCandidates = [

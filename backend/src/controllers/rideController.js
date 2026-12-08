@@ -140,7 +140,8 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
   // Use MySQL NOW() for GPS freshness — same clock as findNearbyRiders.
   // JS Date parsing of MySQL datetimes caused false "stale GPS" 409s on cPanel.
   const [rider] = await query(
-    `SELECT r.id, r.user_id, r.is_online, r.is_verified, r.subscription_expires_at, r.admin_free_access,
+    `SELECT r.id, r.user_id, r.is_online, r.is_verified, r.admin_force_duty,
+            r.subscription_expires_at, r.admin_free_access,
             r.subscription_status, r.current_lat, r.current_lng, r.last_location_at,
             v.id AS vehicle_id,
             (
@@ -148,7 +149,8 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
               AND r.last_location_at >= DATE_SUB(NOW(), INTERVAL ? MINUTE)
             ) AS gps_fresh,
             (
-              IFNULL(r.admin_free_access, 0) = 1
+              IFNULL(r.admin_force_duty, 0) = 1
+              OR IFNULL(r.admin_free_access, 0) = 1
               OR (
                 r.subscription_expires_at IS NOT NULL
                 AND r.subscription_expires_at >= NOW()
@@ -168,8 +170,10 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
   }
 
   const status = String(rider.subscription_status || '').toLowerCase();
+  const forceDuty = Number(rider.admin_force_duty) === 1;
+  const verifiedOrForced = Number(rider.is_verified) === 1 || forceDuty;
 
-  // Align with nearby: blocked is hard-fail; suspended is OK if expiry/free still valid
+  // Align with nearby: blocked is hard-fail; force-duty bypasses subscription expiry
   if (status === 'blocked' || !Number(rider.sub_ok)) {
     return {
       ok: false,
@@ -177,7 +181,7 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
       code: 'rider_unavailable',
     };
   }
-  if (status === 'suspended' || status === 'pending_payment' || !status) {
+  if (!forceDuty && (status === 'suspended' || status === 'pending_payment' || !status)) {
     const restored = Number(rider.admin_free_access) === 1 ? 'active' : 'trial';
     await query(
       `UPDATE riders SET subscription_status = ? WHERE id = ? AND subscription_expires_at >= NOW()`,
@@ -185,11 +189,7 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
     );
   }
 
-  if (
-    Number(rider.is_online) !== 1 ||
-    Number(rider.is_verified) !== 1 ||
-    !rider.vehicle_id
-  ) {
+  if (Number(rider.is_online) !== 1 || !verifiedOrForced || !rider.vehicle_id) {
     return {
       ok: false,
       reason: 'This rider is offline or not ready. Choose another nearby rider.',

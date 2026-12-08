@@ -10,10 +10,16 @@ export function ToastProvider({ children }) {
   const insets = useSafeAreaInsets();
   const [toast, setToast] = useState(null);
 
-  const showToast = useCallback((message, type = 'info') => {
+  const showToast = useCallback((message, type = 'info', durationMs) => {
     if (!message) return;
+    const ms =
+      durationMs != null
+        ? durationMs
+        : type === 'error' || type === 'warn'
+          ? 5200
+          : 3200;
     setToast({ message, type, key: Date.now() });
-    setTimeout(() => setToast(null), 3200);
+    setTimeout(() => setToast(null), ms);
   }, []);
 
   return (

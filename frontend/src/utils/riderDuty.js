@@ -23,15 +23,15 @@ export function riderDocsReady(rider) {
   );
 }
 
-/** Admin Put On duty before verify — rider may carry without full approval. */
+/** Admin Put On duty — rider may work without full verify/subscription. */
 export function riderForceDuty(rider) {
   return Number(rider?.admin_force_duty) === 1;
 }
 
-/** Verified (or admin force-duty) + active subscription/trial + docs + plate. */
+/** Verified + docs + sub, OR admin force-duty (no verify/sub required). */
 export function canRiderGoOnDuty(rider) {
-  if (!riderSubscriptionOk(rider)) return false;
   if (riderForceDuty(rider)) return true;
+  if (!riderSubscriptionOk(rider)) return false;
   return !!rider?.is_verified && riderDocsReady(rider);
 }
 
@@ -64,7 +64,11 @@ export function riderDutyChecklist(rider) {
       ok: forced || riderDocsReady(rider),
       labelKey: 'checkDocs',
     },
-    { key: 'sub', ok: riderSubscriptionOk(rider), labelKey: 'checkSubscription' },
+    {
+      key: 'sub',
+      ok: forced || riderSubscriptionOk(rider),
+      labelKey: forced ? 'checkForceDuty' : 'checkSubscription',
+    },
     // GPS is checked at toggle time; show as OK when offline so other gates stay primary
     {
       key: 'gps',
@@ -77,7 +81,7 @@ export function riderDutyChecklist(rider) {
 /** Why On duty is locked — for UI hints. */
 export function riderDutyBlockReason(rider, t) {
   if (!rider) return t?.('error') || 'Rider profile missing';
-  if (riderForceDuty(rider) && riderSubscriptionOk(rider)) return null;
+  if (riderForceDuty(rider)) return null;
   if (!rider.is_verified) return t?.('onlineHintPending') || 'Waiting for admin approval.';
   if (!riderDocsReady(rider)) {
     return (

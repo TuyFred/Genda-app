@@ -50,6 +50,39 @@ const MAP_COLORS = {
   gray: '#6B7280',
 };
 
+function isValidCoord(lat, lng) {
+  const a = Number(lat);
+  const b = Number(lng);
+  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180;
+}
+
+function toCoord(lat, lng) {
+  if (!isValidCoord(lat, lng)) return null;
+  return { latitude: Number(lat), longitude: Number(lng) };
+}
+
+/** Normalize route arrays from API (lat/lng objects or GeoJSON pairs). */
+function normalizeRoutePoints(raw) {
+  if (!Array.isArray(raw) || !raw.length) return [];
+  return raw
+    .map((p) => {
+      if (Array.isArray(p) && p.length >= 2) return toCoord(p[1], p[0]);
+      if (p && typeof p === 'object') {
+        return toCoord(p.latitude ?? p.lat, p.longitude ?? p.lng ?? p.lon);
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+function tripStatusLineColor(tr) {
+  if (tr?.ended || tr?.status === 'completed') return '#64748B';
+  if (tr?.status === 'in_progress') return '#3B82F6';
+  if (tr?.status === 'accepted' || tr?.status === 'rider_arrived') return '#F59E0B';
+  if (tr?.status === 'requested') return Colors.primary;
+  return Colors.primary;
+}
+
 export default function AdminDashboardScreen({ navigation, route }) {
   const { user, logout } = useAuth();
   const { t, lang } = useLanguage();
@@ -479,24 +512,27 @@ export default function AdminDashboardScreen({ navigation, route }) {
 
   useEffect(() => {
     if (tab !== 'Live') return;
-    const onDuty = liveRiders.filter(
-      (r) =>
-        Number(r.is_online) === 1 &&
-        Number.isFinite(Number(r.current_lat)) &&
-        Number.isFinite(Number(r.current_lng))
-    );
-    const pts = onDuty.length
-      ? onDuty
-      : liveRiders.filter(
-          (r) => Number.isFinite(Number(r.current_lat)) && Number.isFinite(Number(r.current_lng))
-        );
-    if (!pts.length || !liveMapRef.current) return;
+    const coords = [];
+    liveRiders.forEach((r) => {
+      if (Number(r.is_online) !== 1) return;
+      const c = toCoord(r.current_lat, r.current_lng);
+      if (c) coords.push(c);
+    });
+    liveTrips.forEach((tr) => {
+      const a = toCoord(tr.pickup_lat, tr.pickup_lng);
+      const b = toCoord(tr.dropoff_lat, tr.dropoff_lng);
+      if (a) coords.push(a);
+      if (b) coords.push(b);
+    });
+    if (!coords.length) {
+      liveRiders.forEach((r) => {
+        const c = toCoord(r.current_lat, r.current_lng);
+        if (c) coords.push(c);
+      });
+    }
+    if (!coords.length || !liveMapRef.current) return;
     if (liveFitDone.current) return;
     liveFitDone.current = true;
-    const coords = pts.map((r) => ({
-      latitude: Number(r.current_lat),
-      longitude: Number(r.current_lng),
-    }));
     const timer = setTimeout(() => {
       if (coords.length === 1 && liveMapRef.current?.animateToRegion) {
         liveMapRef.current.animateToRegion({
@@ -515,20 +551,25 @@ export default function AdminDashboardScreen({ navigation, route }) {
   }, [tab, liveRiders, liveTrips]);
 
   const fitAllOnDuty = () => {
-    const pts = liveRiders.filter(
-      (r) =>
-        Number(r.is_online) === 1 &&
-        Number.isFinite(Number(r.current_lat)) &&
-        Number.isFinite(Number(r.current_lng))
-    );
-    if (!pts.length) {
+    const coords = [];
+    liveRiders.forEach((r) => {
+      if (Number(r.is_online) !== 1) return;
+      const c = toCoord(r.current_lat, r.current_lng);
+      if (c) coords.push(c);
+    });
+    liveTrips.forEach((tr) => {
+      const a = toCoord(tr.pickup_lat, tr.pickup_lng);
+      const b = toCoord(tr.dropoff_lat, tr.dropoff_lng);
+      if (a) coords.push(a);
+      if (b) coords.push(b);
+      const rider = liveRiders.find((x) => String(x.rider_id) === String(tr.rider_id));
+      const rc = rider ? toCoord(rider.current_lat, rider.current_lng) : null;
+      if (rc) coords.push(rc);
+    });
+    if (!coords.length) {
       Alert.alert(t('liveMap'), t('noOnDutyGps'));
       return;
     }
-    const coords = pts.map((r) => ({
-      latitude: Number(r.current_lat),
-      longitude: Number(r.current_lng),
-    }));
     if (coords.length === 1) {
       liveMapRef.current?.animateToRegion?.({
         ...coords[0],
@@ -763,9 +804,7 @@ export default function AdminDashboardScreen({ navigation, route }) {
       return tb - ta;
     });
   const mapRiders = liveRiders.filter((r) => {
-    if (!Number.isFinite(Number(r.current_lat)) || !Number.isFinite(Number(r.current_lng))) {
-      return false;
-    }
+    if (!isValidCoord(r.current_lat, r.current_lng)) return false;
     if (liveFleetFilter === 'online' && Number(r.is_online) !== 1) return false;
     if (liveFleetFilter === 'offline' && Number(r.is_online) === 1) return false;
     if (liveFleetFilter === 'free' && !(Number(r.is_online) === 1 && (r.free || r.map_status === 'available'))) {
@@ -802,6 +841,8 @@ export default function AdminDashboardScreen({ navigation, route }) {
       .toLowerCase()
       .includes(needle);
   });
+  /** Map trip overlays follow the active trip board filter. */
+  const mapTrips = liveTripRows;
   const liveListTotal = Math.max(liveRiderRows.length, liveTripRows.length);
   const livePages = Math.max(1, Math.ceil(liveListTotal / ADMIN_PAGE_SIZE) || 1);
   const liveSlice = liveRiderRows.slice((page - 1) * ADMIN_PAGE_SIZE, page * ADMIN_PAGE_SIZE);
@@ -1827,95 +1868,113 @@ export default function AdminDashboardScreen({ navigation, route }) {
                 ref={liveMapRef}
                 style={styles.liveMap}
                 initialRegion={
-                  mapRiders[0]?.current_lat
-                    ? {
-                        latitude: Number(mapRiders[0].current_lat),
-                        longitude: Number(mapRiders[0].current_lng),
-                        latitudeDelta: 0.08,
-                        longitudeDelta: 0.08,
-                      }
-                    : adminGps
-                      ? { ...adminGps, latitudeDelta: 0.08, longitudeDelta: 0.08 }
-                      : RWANDA_OVERVIEW
+                  (() => {
+                    const first = mapRiders[0] && toCoord(mapRiders[0].current_lat, mapRiders[0].current_lng);
+                    if (first) return { ...first, latitudeDelta: 0.08, longitudeDelta: 0.08 };
+                    const tripPt =
+                      mapTrips
+                        .map((tr) => toCoord(tr.pickup_lat, tr.pickup_lng))
+                        .find(Boolean) || null;
+                    if (tripPt) return { ...tripPt, latitudeDelta: 0.08, longitudeDelta: 0.08 };
+                    if (adminGps && isValidCoord(adminGps.latitude, adminGps.longitude)) {
+                      return { ...adminGps, latitudeDelta: 0.08, longitudeDelta: 0.08 };
+                    }
+                    return RWANDA_OVERVIEW;
+                  })()
                 }
                 showsUserLocation={!!adminGps}
               >
-                {mapRiders.map((r) => (
+                {mapRiders.map((r) => {
+                  const coord = toCoord(r.current_lat, r.current_lng);
+                  if (!coord) return null;
+                  const onTrip = r.map_status === 'on_trip' || r.busy;
+                  const approaching = r.map_status === 'approaching' || r.map_status === 'offer_pending';
+                  return (
                     <Marker
                       key={`rider-${r.rider_id}`}
-                      coordinate={{
-                        latitude: Number(r.current_lat),
-                        longitude: Number(r.current_lng),
-                      }}
+                      coordinate={coord}
                       title={r.full_name}
-                      description={`${r.map_status} · ${formatLastSeen(r)} · ${r.plate_number || ''}`}
+                      description={`${r.map_status || ''} · ${formatLastSeen(r)} · ${r.plate_number || ''}`}
                       pinColor={MAP_COLORS[r.color] || MAP_COLORS.gray}
+                      kind="rider"
+                      label={onTrip ? '▶' : approaching ? '…' : '●'}
                       tracksViewChanges={false}
                     />
-                  ))}
-                {(liveTripBoard === 'ended' ? recentEnded : liveTrips).map((tr) => (
-                  <React.Fragment key={`trip-${tr.id}`}>
-                    {Number.isFinite(Number(tr.pickup_lat)) ? (
-                      <Marker
-                        coordinate={{
-                          latitude: Number(tr.pickup_lat),
-                          longitude: Number(tr.pickup_lng),
-                        }}
-                        title={`${t('pickup')} #${tr.id}`}
-                        description={tr.passenger_name || t('pickup')}
-                        pinColor={Colors.primary}
-                      />
-                    ) : null}
-                    {Number.isFinite(Number(tr.dropoff_lat)) ? (
-                      <Marker
-                        coordinate={{
-                          latitude: Number(tr.dropoff_lat),
-                          longitude: Number(tr.dropoff_lng),
-                        }}
-                        title={`${t('destination')} #${tr.id}`}
-                        description={tr.dropoff_address || t('destination')}
-                        pinColor="#FF8A00"
-                      />
-                    ) : null}
-                    {Number.isFinite(Number(tr.passenger_lat)) ? (
-                      <Marker
-                        coordinate={{
-                          latitude: Number(tr.passenger_lat),
-                          longitude: Number(tr.passenger_lng),
-                        }}
-                        title={t('passengerLive')}
-                        description={tr.passenger_name || t('passenger')}
-                        pinColor="#3B82F6"
-                        tracksViewChanges={false}
-                      />
-                    ) : null}
-                    {(() => {
-                      const street = Array.isArray(tr.route_coordinates) ? tr.route_coordinates : [];
-                      const planned = Array.isArray(tr.planned_route_coordinates)
-                        ? tr.planned_route_coordinates
-                        : [];
-                      const line =
-                        street.length > 1
-                          ? street
-                          : planned.length > 1
-                            ? planned
-                            : Number.isFinite(Number(tr.pickup_lat)) &&
-                                Number.isFinite(Number(tr.dropoff_lat))
-                              ? [
-                                  { latitude: Number(tr.pickup_lat), longitude: Number(tr.pickup_lng) },
-                                  { latitude: Number(tr.dropoff_lat), longitude: Number(tr.dropoff_lng) },
-                                ]
-                              : [];
-                      return line.length > 1 ? (
+                  );
+                })}
+                {mapTrips.map((tr) => {
+                  const pickup = toCoord(tr.pickup_lat, tr.pickup_lng);
+                  const dropoff = toCoord(tr.dropoff_lat, tr.dropoff_lng);
+                  const passenger = toCoord(tr.passenger_lat, tr.passenger_lng);
+                  const riderRow = liveRiders.find((x) => String(x.rider_id) === String(tr.rider_id));
+                  const riderPos = riderRow ? toCoord(riderRow.current_lat, riderRow.current_lng) : null;
+                  const street = normalizeRoutePoints(tr.route_coordinates);
+                  const planned = normalizeRoutePoints(tr.planned_route_coordinates);
+                  let line = [];
+                  let dashed = false;
+                  if (street.length > 1) {
+                    line = street;
+                  } else if (planned.length > 1) {
+                    line = planned;
+                  } else if (
+                    riderPos &&
+                    pickup &&
+                    ['accepted', 'rider_arrived'].includes(tr.status)
+                  ) {
+                    // Rider en route to passenger
+                    line = [riderPos, pickup];
+                    dashed = true;
+                  } else if (riderPos && dropoff && tr.status === 'in_progress') {
+                    // Rider carrying passenger toward dropoff
+                    line = [riderPos, dropoff];
+                  } else if (pickup && dropoff) {
+                    line = [pickup, dropoff];
+                    dashed = tr.status === 'requested';
+                  }
+                  const stroke = tripStatusLineColor(tr);
+                  return (
+                    <React.Fragment key={`trip-${tr.id}`}>
+                      {pickup ? (
+                        <Marker
+                          coordinate={pickup}
+                          title={`${t('pickup')} #${tr.id}`}
+                          description={tr.passenger_name || t('pickup')}
+                          pinColor={Colors.primary}
+                          kind="pickup"
+                          label="A"
+                        />
+                      ) : null}
+                      {dropoff ? (
+                        <Marker
+                          coordinate={dropoff}
+                          title={`${t('destination')} #${tr.id}`}
+                          description={tr.dropoff_address || t('destination')}
+                          pinColor="#FF8A00"
+                          kind="drop"
+                          label="B"
+                        />
+                      ) : null}
+                      {passenger ? (
+                        <Marker
+                          coordinate={passenger}
+                          title={t('passengerLive')}
+                          description={tr.passenger_name || t('passenger')}
+                          pinColor="#3B82F6"
+                          kind="user"
+                          tracksViewChanges={false}
+                        />
+                      ) : null}
+                      {line.length > 1 ? (
                         <Polyline
                           coordinates={line}
-                          strokeColor={tr.ended || tr.status === 'completed' ? '#64748B' : Colors.primary}
-                          strokeWidth={4}
+                          strokeColor={stroke}
+                          strokeWidth={tr.status === 'in_progress' ? 5 : 4}
+                          dashed={dashed}
                         />
-                      ) : null;
-                    })()}
-                  </React.Fragment>
-                ))}
+                      ) : null}
+                    </React.Fragment>
+                  );
+                })}
               </MapView>
             </View>
             <View style={[styles.liveSide, isDesktop && styles.liveSideDesktop]}>

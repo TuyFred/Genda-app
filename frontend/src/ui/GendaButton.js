@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -10,6 +11,8 @@ import {
 import { Colors } from '../constants/brand';
 import { Button, Radius, elevation } from '../constants/theme';
 import { hapticLight, hapticMedium } from './haptics';
+
+const NATIVE = Platform.OS !== 'web';
 
 /**
  * Primary / secondary / danger / ghost / muted CTAs with scale press + haptic.
@@ -46,7 +49,7 @@ export default function GendaButton({
   const pressIn = () => {
     Animated.spring(scale, {
       toValue: 0.97,
-      useNativeDriver: true,
+      useNativeDriver: NATIVE,
       friction: 6,
       tension: 220,
     }).start();
@@ -55,7 +58,7 @@ export default function GendaButton({
   const pressOut = () => {
     Animated.spring(scale, {
       toValue: 1,
-      useNativeDriver: true,
+      useNativeDriver: NATIVE,
       friction: 5,
       tension: 180,
     }).start();
@@ -102,7 +105,7 @@ export function GendaIconButton({ onPress, children, style, haptic = 'light' }) 
         onPressIn={() =>
           Animated.spring(scale, {
             toValue: 0.92,
-            useNativeDriver: true,
+            useNativeDriver: NATIVE,
             friction: 6,
             tension: 220,
           }).start()
@@ -110,7 +113,7 @@ export function GendaIconButton({ onPress, children, style, haptic = 'light' }) 
         onPressOut={() =>
           Animated.spring(scale, {
             toValue: 1,
-            useNativeDriver: true,
+            useNativeDriver: NATIVE,
             friction: 5,
             tension: 180,
           }).start()

@@ -37,7 +37,9 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
 .gm-err-container,.gm-err-message,[class*="gm-err"],[data-genda-hide="1"]{display:none!important;height:0!important;opacity:0!important}
 #osm-badge{position:fixed;left:8px;bottom:8px;z-index:5;background:rgba(255,255,255,.92);color:#1A3A6B;font:700 10px/1.2 system-ui,sans-serif;padding:4px 8px;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.16)}
 .genda-pin{width:28px;height:28px;border-radius:14px;color:#fff;font:800 11px/28px system-ui,sans-serif;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.28);border:2px solid #fff}
-.genda-moto{width:34px;height:34px;border-radius:17px;background:#EAB308;color:#111;font:800 14px/34px system-ui,sans-serif;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.28);border:2px solid #fff}
+.genda-moto{width:34px;height:34px;border-radius:17px;background:#EAB308;color:#fff;font:800 14px/34px system-ui,sans-serif;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.28);border:2px solid #fff}
+.genda-moto.pulse{animation:genda-pulse 1.8s ease-out infinite}
+@keyframes genda-pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.5)}70%{box-shadow:0 0 0 14px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
 .user-dot{width:16px;height:16px;border-radius:8px;background:#3B7DD8;border:3px solid #fff;box-shadow:0 0 0 6px rgba(59,125,216,.22)}
 .genda-poi-wrap{display:flex;flex-direction:column;align-items:center;transform:translateY(-6px)}
 .genda-poi-label{margin-top:3px;max-width:110px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.94);color:#1A3A6B;font:700 10px/1.2 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.18);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
@@ -108,30 +110,35 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
   }
 
   function ensureRouteLayer(){
-    if(map.getSource('genda-routes')) return;
-    map.addSource('genda-routes',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
-    map.addLayer({
-      id:'genda-routes-outline',
-      type:'line',
-      source:'genda-routes',
-      paint:{
-        'line-color':'#1A3A6B',
-        'line-width':8,
-        'line-opacity':0.3
-      },
-      layout:{'line-cap':'round','line-join':'round'}
-    });
-    map.addLayer({
-      id:'genda-routes-line',
-      type:'line',
-      source:'genda-routes',
-      paint:{
-        'line-color':['get','color'],
-        'line-width':['get','width'],
-        'line-opacity':0.95
-      },
-      layout:{'line-cap':'round','line-join':'round'}
-    });
+    try{
+      if(!map||typeof map.getSource!=='function') return false;
+      if(typeof map.isStyleLoaded==='function'&&!map.isStyleLoaded()) return false;
+      if(map.getSource('genda-routes')) return true;
+      map.addSource('genda-routes',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+      map.addLayer({
+        id:'genda-routes-outline',
+        type:'line',
+        source:'genda-routes',
+        paint:{
+          'line-color':'#1A3A6B',
+          'line-width':8,
+          'line-opacity':0.3
+        },
+        layout:{'line-cap':'round','line-join':'round'}
+      });
+      map.addLayer({
+        id:'genda-routes-line',
+        type:'line',
+        source:'genda-routes',
+        paint:{
+          'line-color':['get','color'],
+          'line-width':['get','width'],
+          'line-opacity':0.95
+        },
+        layout:{'line-cap':'round','line-join':'round'}
+      });
+      return true;
+    }catch(e){ return false; }
   }
 
   function pinEl(color,label,kind,title){
@@ -139,6 +146,8 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
     if(kind==='rider'){
       var moto=document.createElement('div');
       moto.className='genda-moto';
+      if(color) moto.style.background=color;
+      if(!color||String(color).toLowerCase()==='#22c55e') moto.classList.add('pulse');
       moto.textContent=(label||'▶').toString().slice(0,2);
       return moto;
     }
@@ -242,24 +251,29 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
       });
     },
     syncPolys:function(list){
-      ensureRouteLayer();
-      var features=(list||[]).filter(function(p){return p&&p.coords&&p.coords.length>1}).map(function(p){
-        return {
-          type:'Feature',
-          properties:{
-            id:p.id,
-            color:p.color||'#3B7DD8',
-            width:Number(p.width)||6,
-            dashed:!!p.dashed
-          },
-          geometry:{
-            type:'LineString',
-            coordinates:p.coords.map(function(c){return [Number(c.longitude),Number(c.latitude)]})
-          }
-        };
-      });
-      var src=map.getSource('genda-routes');
-      if(src) src.setData({type:'FeatureCollection',features:features});
+      if(!ensureRouteLayer()) return;
+      try{
+        var features=(list||[]).filter(function(p){return p&&p.coords&&p.coords.length>1}).map(function(p){
+          var coords=p.coords.map(function(c){
+            return [Number(c.longitude),Number(c.latitude)];
+          }).filter(function(ll){
+            return isFinite(ll[0])&&isFinite(ll[1])&&Math.abs(ll[1])<=90&&Math.abs(ll[0])<=180;
+          });
+          if(coords.length<2) return null;
+          return {
+            type:'Feature',
+            properties:{
+              id:p.id,
+              color:p.color||'#3B7DD8',
+              width:Number(p.width)||6,
+              dashed:!!p.dashed
+            },
+            geometry:{ type:'LineString', coordinates:coords }
+          };
+        }).filter(Boolean);
+        var src=map.getSource('genda-routes');
+        if(src) src.setData({type:'FeatureCollection',features:features});
+      }catch(e){}
     },
     setUser:function(lat,lng,show){
       if(!show){

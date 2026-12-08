@@ -579,6 +579,7 @@ async function liveMap(req, res) {
       return {
         ...tr,
         route_coordinates: parseRouteCoordinates(tr.route_coordinates),
+        planned_route_coordinates: parseRouteCoordinates(tr.planned_route_coordinates),
         request_label,
         unanswered: tr.status === 'requested' && !!tr.rider_id,
       };
@@ -659,13 +660,17 @@ async function forceRiderOffline(req, res) {
     );
     if (!rider) return fail(res, 'Rider not found', 404);
 
-    await query('UPDATE riders SET is_online = 0 WHERE id = ?', [riderId]);
+    // Stop this motor: Off duty + clear temporary force-duty so they stay off until admin Put On duty again
+    await query(
+      `UPDATE riders SET is_online = 0, admin_force_duty = 0 WHERE id = ?`,
+      [riderId]
+    );
     emitRiderOffline(req.app.get('io'), riderId);
 
     return ok(
       res,
-      { rider_id: riderId, is_online: false, full_name: rider.full_name },
-      `${rider.full_name || 'Rider'} is now Off duty`
+      { rider_id: riderId, is_online: false, admin_force_duty: 0, full_name: rider.full_name },
+      `${rider.full_name || 'Rider'} is now Off duty (stopped by admin)`
     );
   } catch (err) {
     console.error('forceRiderOffline', err);

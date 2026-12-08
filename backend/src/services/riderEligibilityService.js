@@ -3,13 +3,25 @@ const { subscriptionActive } = require('../utils/helpers');
 
 /**
  * If subscription/trial expired → force offline + mark suspended.
+ * Admin force-duty (`admin_force_duty`) bypasses verify + subscription
+ * so ops can put a moto On duty and passengers can book them.
  * Returns { ok, reason, rider }
  */
 async function enforceRiderEligibility(rider, { requireOnline = false } = {}) {
   if (!rider) return { ok: false, reason: 'Rider profile not found', code: 404 };
 
+  const forceDuty = Number(rider.admin_force_duty) === 1;
+
+  // Admin Put On duty — skip verify + subscription gates (still may require GPS/vehicle)
+  if (forceDuty) {
+    if (requireOnline && !rider.is_online) {
+      return { ok: false, reason: 'Go online first', code: 400, rider };
+    }
+    return { ok: true, rider, force_duty: true };
+  }
+
   // Admin Put On duty before verify — still allow duty/nearby until revoked
-  if (!rider.is_verified && Number(rider.admin_force_duty) !== 1) {
+  if (!rider.is_verified) {
     return {
       ok: false,
       reason: 'Wait for admin approval after you upload your documents in the rider portal.',
@@ -27,7 +39,7 @@ async function enforceRiderEligibility(rider, { requireOnline = false } = {}) {
     await query(
       `UPDATE riders
        SET admin_free_access = 0, is_online = 0, subscription_status = 'suspended'
-       WHERE id = ?`,
+       WHERE id = ? AND IFNULL(admin_force_duty, 0) = 0`,
       [rider.id]
     );
     await query(`UPDATE users SET admin_free_access = 0 WHERE id = ?`, [rider.user_id]);
@@ -42,7 +54,8 @@ async function enforceRiderEligibility(rider, { requireOnline = false } = {}) {
         `UPDATE riders
          SET is_online = 0,
              subscription_status = 'suspended'
-         WHERE id = ?`,
+         WHERE id = ?
+           AND IFNULL(admin_force_duty, 0) = 0`,
         [rider.id]
       );
       rider.is_online = 0;
@@ -65,7 +78,7 @@ async function enforceRiderEligibility(rider, { requireOnline = false } = {}) {
   return { ok: true, rider };
 }
 
-/** Batch job: suspend all expired riders and kick them offline */
+/** Batch job: suspend all expired riders and kick them offline (never force-duty riders). */
 async function suspendExpiredRiders() {
   const result = await query(
     `UPDATE riders
@@ -73,6 +86,7 @@ async function suspendExpiredRiders() {
          subscription_status = 'suspended',
          admin_free_access = 0
      WHERE is_verified = 1
+       AND IFNULL(admin_force_duty, 0) = 0
        AND subscription_expires_at IS NOT NULL
        AND subscription_expires_at < NOW()
        AND (is_online = 1 OR subscription_status <> 'suspended' OR IFNULL(admin_free_access, 0) = 1

@@ -430,6 +430,57 @@ async function updateUser(req, res) {
       }
     }
 
+    // Admin can edit/save rider subscription (status, expiry, free access) from Edit User.
+    if (nextRole === 'rider') {
+      const [riderRow] = await query('SELECT id FROM riders WHERE user_id = ?', [target.id]);
+      if (riderRow) {
+        const riderSets = [];
+        const riderParams = [];
+        if (req.body.subscription_status != null && String(req.body.subscription_status).trim()) {
+          const st = String(req.body.subscription_status).trim().toLowerCase();
+          if (['active', 'trial', 'expired', 'blocked', 'cancelled'].includes(st)) {
+            riderSets.push('subscription_status = ?');
+            riderParams.push(st);
+          }
+        }
+        if (
+          req.body.subscription_expires_at != null &&
+          String(req.body.subscription_expires_at).trim() !== ''
+        ) {
+          const d = new Date(req.body.subscription_expires_at);
+          if (!Number.isNaN(d.getTime())) {
+            riderSets.push('subscription_expires_at = ?');
+            riderParams.push(d);
+          }
+        }
+        if (req.body.admin_free_access != null && req.body.admin_free_access !== '') {
+          const free =
+            req.body.admin_free_access === true ||
+            req.body.admin_free_access === 1 ||
+            req.body.admin_free_access === '1' ||
+            req.body.admin_free_access === 'true';
+          riderSets.push('admin_free_access = ?');
+          riderParams.push(free ? 1 : 0);
+          if (free) {
+            const until =
+              req.body.subscription_expires_at && !Number.isNaN(new Date(req.body.subscription_expires_at).getTime())
+                ? new Date(req.body.subscription_expires_at)
+                : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+            await query(`UPDATE users SET admin_free_access = 1, free_until = ? WHERE id = ?`, [
+              until,
+              target.id,
+            ]);
+          } else {
+            await query(`UPDATE users SET admin_free_access = 0 WHERE id = ?`, [target.id]);
+          }
+        }
+        if (riderSets.length) {
+          riderParams.push(target.id);
+          await query(`UPDATE riders SET ${riderSets.join(', ')} WHERE user_id = ?`, riderParams);
+        }
+      }
+    }
+
     if (newPassword) {
       await deliverNewPassword({ id: target.id, full_name: fullName, email }, newPassword);
     }

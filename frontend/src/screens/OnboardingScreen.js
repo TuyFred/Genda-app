@@ -66,9 +66,10 @@ export default function OnboardingScreen({ navigation }) {
   };
 
   const goTo = (next) => {
+    const native = Platform.OS !== 'web';
     Animated.sequence([
-      Animated.timing(fade, { toValue: 0.55, duration: 120, useNativeDriver: true }),
-      Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: true }),
+      Animated.timing(fade, { toValue: 0.55, duration: 120, useNativeDriver: native }),
+      Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: native }),
     ]).start();
     setIndex(next);
     try {

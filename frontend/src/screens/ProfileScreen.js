@@ -37,10 +37,12 @@ import {
   riderDutyBlockReason,
 } from '../utils/riderDuty';
 import { useToast } from '../context/ToastContext';
+import { confirmAction } from '../utils/confirm';
 
 export default function ProfileScreen({ navigation }) {
   const { user, rider, logout, setUser, setRider, refreshMe } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const { t } = useLanguage();
   const { showToast } = useToast();
   const { isDesktop } = useWebLayout();
@@ -255,23 +257,28 @@ export default function ProfileScreen({ navigation }) {
     }
   };
 
-  const deleteAccount = () => {
-    Alert.alert(t('deleteMyAccount'), t('deleteMyAccountConfirm'), [
-      { text: t('close'), style: 'cancel' },
-      {
-        text: t('delete'),
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await authApi.deleteMe();
-            await logout();
-            Alert.alert(t('success'), t('accountDeleted'));
-          } catch (err) {
-            Alert.alert(t('error'), localizedError(t, err?.response?.data?.message || err.message));
-          }
-        },
-      },
-    ]);
+  const deleteAccount = async () => {
+    if (deletingAccount) return;
+    const ok = await confirmAction({
+      title: t('deleteMyAccount'),
+      message: t('deleteMyAccountConfirm'),
+      confirmLabel: t('delete'),
+      cancelLabel: t('close'),
+      destructive: true,
+    });
+    if (!ok) return;
+    setDeletingAccount(true);
+    try {
+      await authApi.deleteMe();
+      showToast?.(t('accountDeleted'), 'success');
+      await logout();
+    } catch (err) {
+      const msg = localizedError(t, err?.response?.data?.message || err.message);
+      showToast?.(msg, 'error');
+      Alert.alert(t('error'), msg);
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   return (
@@ -522,9 +529,23 @@ export default function ProfileScreen({ navigation }) {
           </TouchableOpacity>
 
           {!isAdmin ? (
-            <TouchableOpacity style={styles.deleteBtn} onPress={deleteAccount}>
-              <Text style={styles.deleteBtnText}>{t('deleteMyAccount')}</Text>
-            </TouchableOpacity>
+            <View style={styles.dangerZone}>
+              <Text style={styles.dangerTitle}>{t('deleteMyAccount')}</Text>
+              <Text style={styles.dangerHint}>{t('deleteMyAccountConfirm')}</Text>
+              <TouchableOpacity
+                style={[styles.deleteBtn, deletingAccount && { opacity: 0.6 }]}
+                onPress={deleteAccount}
+                disabled={deletingAccount}
+                accessibilityRole="button"
+                accessibilityLabel={t('deleteMyAccount')}
+              >
+                {deletingAccount ? (
+                  <ActivityIndicator color={Colors.danger || '#DC2626'} />
+                ) : (
+                  <Text style={styles.deleteBtnText}>{t('deleteMyAccount')}</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           ) : null}
         </ScrollView>
       </WebPageFrame>
@@ -752,11 +773,39 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   logoutText: { color: Colors.danger, fontWeight: '700' },
+  dangerZone: {
+    marginTop: 18,
+    marginBottom: 24,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  dangerTitle: {
+    color: Colors.danger || '#DC2626',
+    fontWeight: '800',
+    fontSize: 15,
+    marginBottom: 6,
+  },
+  dangerHint: {
+    color: Colors.muted,
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 12,
+  },
   deleteBtn: {
-    marginTop: 10,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: '#fff',
+    borderWidth: 1.5,
+    borderColor: Colors.danger || '#DC2626',
   },
-  deleteBtnText: { color: Colors.muted, fontWeight: '700', fontSize: 13, textDecorationLine: 'underline' },
+  deleteBtnText: {
+    color: Colors.danger || '#DC2626',
+    fontWeight: '800',
+    fontSize: 14,
+  },
 });

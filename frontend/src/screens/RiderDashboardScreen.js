@@ -121,6 +121,11 @@ export default function RiderDashboardScreen({ navigation }) {
               is_online: payload.is_online ? 1 : 0,
               current_lat: hasCoords ? payload.lat : r.current_lat,
               current_lng: hasCoords ? payload.lng : r.current_lng,
+              ...(payload.forced || payload.admin_force_duty
+                ? { admin_force_duty: 1 }
+                : payload.is_online
+                  ? null
+                  : { admin_force_duty: 0 }),
               ...(hasCoords && payload.is_online
                 ? { last_location_at: new Date().toISOString() }
                 : null),
@@ -130,6 +135,10 @@ export default function RiderDashboardScreen({ navigation }) {
       if (payload.is_online) {
         socket.emit('rider:setOnlineRoom', true);
         loadRides();
+      }
+      // Pull full eligibility flags after admin force on/off
+      if (payload.forced || payload.admin_force_duty != null) {
+        refreshMe?.().catch(() => {});
       }
     };
     const refreshInbox = () => loadRides();

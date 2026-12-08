@@ -94,6 +94,11 @@ export default function PhoneInputField({ label, value, onChangeE164, t, onFocus
           keyboardType="phone-pad"
           placeholder="7xx xxx xxx"
           placeholderTextColor={Colors.muted}
+          underlineColorAndroid="transparent"
+          textAlignVertical="center"
+          selectionColor={Colors.primary}
+          textContentType="telephoneNumber"
+          autoComplete="tel"
           onFocus={() => {
             setOpen(false);
             onFocus?.();
@@ -140,9 +145,9 @@ export default function PhoneInputField({ label, value, onChangeE164, t, onFocus
 }
 
 const styles = StyleSheet.create({
-  wrap: { marginBottom: 8, zIndex: 1 },
+  wrap: { marginBottom: 14, zIndex: 1 },
   wrapOpen: { zIndex: 40 },
-  label: { fontSize: 12, fontWeight: '600', color: Colors.muted, marginBottom: 6 },
+  label: { fontSize: 12, fontWeight: '700', color: Colors.muted, marginBottom: 8 },
   numberRow: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
   countryBtn: {
     flexDirection: 'row',
@@ -150,27 +155,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
     borderWidth: 1.5,
-    borderColor: Colors.primary,
-    borderRadius: 10,
+    borderColor: Colors.border,
+    borderRadius: 14,
     backgroundColor: Colors.primarySoft,
-    paddingHorizontal: 8,
-    paddingVertical: 9,
-    minWidth: 68,
-    maxWidth: 78,
+    paddingHorizontal: 10,
+    minWidth: 74,
+    maxWidth: 86,
+    minHeight: 54,
   },
   countryDial: { fontSize: 14, fontWeight: '800', color: Colors.primary },
-  fieldError: { borderColor: Colors.danger, borderBottomColor: Colors.danger },
+  fieldError: { borderColor: Colors.danger },
   errorText: { marginTop: 6, color: Colors.danger, fontSize: 12, fontWeight: '600' },
   number: {
     flex: 1,
-    borderBottomWidth: 1.5,
-    borderBottomColor: Colors.primary,
-    paddingHorizontal: 4,
-    paddingVertical: 10,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    borderRadius: 14,
+    backgroundColor: '#F7FAFE',
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
     fontSize: 16,
     fontWeight: '600',
     color: Colors.onSurface,
     minWidth: 0,
+    minHeight: 54,
+    ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
   dropdown: {
     marginTop: 8,

@@ -1,0 +1,40 @@
+﻿========================================================
+UPLOAD THIS INTO cPanel folder:  Genda-app
+========================================================
+
+Your Node.js app settings (keep as-is):
+- Application root: Genda-app
+- Application URL: https://api.gnitafrica.com/
+- Application startup file: src/server.js  (or app.js — both OK)
+- Then: Run NPM Install → Restart
+
+WHY YOU SAW NO CHANGES BEFORE
+The old zip extracted as a SUBFOLDER (GENDA-cPanel-API-1.5.6).
+Files never replaced Genda-app/src or Genda-app/public.
+Live stayed on API 1.5.4.
+
+CORRECT UPLOAD (do exactly this)
+1. cPanel → File Manager
+2. Open folder:  home/.../Genda-app
+   You must SEE existing files here: app.js , package.json , src , public
+3. Upload:  UPLOAD-INTO-Genda-app.zip
+4. Extract INSIDE Genda-app
+   After extract you should still see:
+     Genda-app/app.js
+     Genda-app/src/server.js
+     Genda-app/public/index.html
+     Genda-app/public/genda-app.js
+   NOT: Genda-app/UPLOAD-INTO-Genda-app/app.js
+5. If File Manager created a nested folder by mistake:
+   Open that nested folder → Select ALL → Move to parent Genda-app (overwrite)
+6. DO NOT delete or overwrite:  .env   uploads/
+7. Node.js App → Run NPM Install → STOP → START / Restart
+8. Hard refresh browser: Ctrl+Shift+R
+9. Check: https://api.gnitafrica.com/health
+   Must show:  "version":"1.5.6"
+
+This pack includes:
+- API 1.5.6 (fares, admin live, rematch, maps helpers)
+- Fresh web UI (public/genda-app.js + index.html)
+
+Phone APK already uses this API host. After upload, Expo Go / APK get the new API behavior too.
