@@ -36,19 +36,22 @@ fi
 
 cp "$BACKEND/app.js" "$OUT/app.js"
 cp "$BACKEND/package.json" "$OUT/package.json"
-[[ -f "$BACKEND/package-lock.json" ]] && cp "$BACKEND/package-lock.json" "$OUT/package-lock.json"
+if [[ -f "$BACKEND/package-lock.json" ]]; then
+  cp "$BACKEND/package-lock.json" "$OUT/package-lock.json"
+fi
 cp -R "$BACKEND/src/." "$OUT/src/"
 cp "$JS" "$OUT/public/genda-app.js"
 
 # CSS
-find "$DIST/_expo/static/css" -name '*.css' 2>/dev/null | while read -r f; do
+shopt -s nullglob
+for f in "$DIST"/_expo/static/css/*.css; do
   cp "$f" "$OUT/public/css/$(basename "$f")"
 done
 
 CSS_LINKS=""
 for f in "$OUT"/public/css/*.css; do
-  [[ -f "$f" ]] || continue
-  CSS_LINKS+="    <link rel=\"stylesheet\" href=\"/css/$(basename "$f\")\" />"$'\n'
+  name="$(basename "$f")"
+  CSS_LINKS="${CSS_LINKS}    <link rel=\"stylesheet\" href=\"/css/${name}\" />"$'\n'
 done
 
 cat > "$OUT/public/index.html" <<EOF
@@ -77,19 +80,20 @@ ${CSS_LINKS}    <link rel="icon" href="/favicon.ico" />
 </html>
 EOF
 
-[[ -f "$DIST/favicon.ico" ]] && cp "$DIST/favicon.ico" "$OUT/public/favicon.ico"
-[[ -f "$DIST/metadata.json" ]] && cp "$DIST/metadata.json" "$OUT/public/metadata.json"
+if [[ -f "$DIST/favicon.ico" ]]; then cp "$DIST/favicon.ico" "$OUT/public/favicon.ico"; fi
+if [[ -f "$DIST/metadata.json" ]]; then cp "$DIST/metadata.json" "$OUT/public/metadata.json"; fi
 
-find "$DIST" \( -name '*.ttf' -o -name '*.otf' -o -name '*.woff' -o -name '*.woff2' \) -type f | while read -r f; do
+while IFS= read -r -d '' f; do
   cp "$f" "$OUT/public/fonts/$(basename "$f")"
-done
-find "$DIST" \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.webp' -o -name '*.gif' -o -name '*.svg' \) -type f | while read -r f; do
-  cp "$f" "$OUT/public/images/$(basename "$f")"
-done
+done < <(find "$DIST" \( -name '*.ttf' -o -name '*.otf' -o -name '*.woff' -o -name '*.woff2' \) -type f -print0)
 
-[[ -d "$BACKEND/public/brand" ]] && cp -R "$BACKEND/public/brand/." "$OUT/public/brand/"
-[[ -f "$BACKEND/public/qr.html" ]] && cp "$BACKEND/public/qr.html" "$OUT/public/qr.html"
-[[ -f "$ROOT/deploy/web-htaccess.txt" ]] && cp "$ROOT/deploy/web-htaccess.txt" "$OUT/public/.htaccess"
-[[ -f "$ROOT/deploy/scripts/cpanel-remote-deploy.sh" ]] && cp "$ROOT/deploy/scripts/cpanel-remote-deploy.sh" "$OUT/cpanel-remote-deploy.sh"
+while IFS= read -r -d '' f; do
+  cp "$f" "$OUT/public/images/$(basename "$f")"
+done < <(find "$DIST" \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.webp' -o -name '*.gif' -o -name '*.svg' \) -type f -print0)
+
+if [[ -d "$BACKEND/public/brand" ]]; then cp -R "$BACKEND/public/brand/." "$OUT/public/brand/"; fi
+if [[ -f "$BACKEND/public/qr.html" ]]; then cp "$BACKEND/public/qr.html" "$OUT/public/qr.html"; fi
+if [[ -f "$ROOT/deploy/web-htaccess.txt" ]]; then cp "$ROOT/deploy/web-htaccess.txt" "$OUT/public/.htaccess"; fi
+if [[ -f "$ROOT/deploy/scripts/cpanel-remote-deploy.sh" ]]; then cp "$ROOT/deploy/scripts/cpanel-remote-deploy.sh" "$OUT/cpanel-remote-deploy.sh"; fi
 
 echo "[GENDA] flat pack ready: $OUT"
