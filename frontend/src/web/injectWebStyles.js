@@ -138,24 +138,43 @@ export function injectWebStyles() {
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    /* Hide any third-party map key / Google watermark text if it appears */
+    /* Hide any third-party Google Maps key / watermark overlays */
     .gm-err-container,
     .gm-style-cc,
     .gm-err-message,
     .gm-err-icon,
     .gm-err-autocomplete,
+    .gm-style,
     a[href*="cloud.google.com/maps-platform"],
+    a[href*="developers.google.com/maps"],
     [class*="gm-err"],
+    [class*="gm-style"],
     [data-genda-hidden-keymsg="1"],
     .gm-style img[src*="google"],
+    iframe[src*="google.com/maps"],
+    iframe[src*="maps.googleapis.com"],
     div[style*="API key"],
-    div[style*="Api key"] {
+    div[style*="Api key"],
+    div[style*="api key"] {
       display: none !important;
       visibility: hidden !important;
       height: 0 !important;
+      max-height: 0 !important;
       overflow: hidden !important;
       opacity: 0 !important;
       pointer-events: none !important;
+      position: absolute !important;
+      left: -9999px !important;
+    }
+    /* MapLibre canvas host always fills */
+    .maplibregl-map,
+    .maplibregl-canvas-container,
+    .maplibregl-canvas {
+      width: 100% !important;
+      height: 100% !important;
+    }
+    .maplibregl-ctrl-attrib {
+      display: none !important;
     }
     /* OpenStreetMap / Leaflet always fill the map host */
     .leaflet-tile-pane {
@@ -199,36 +218,68 @@ export function injectWebStyles() {
     document.title = 'GENDA — Safe. Fast. Nearby.';
   }
 
-  // Continuously hide any leftover "API key" messages (cached Google widgets, etc.)
-  const scrub = () => {
+  const KEY_MSG =
+    /api\s*key\s*required|api\s*key\s*not\s*found|missing.?key.?map.?error|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website|this\s+page\s+can.?t\s+load\s+google\s+maps|google\s+maps\s+javascript\s+api|oops!\s*something\s+went\s+wrong|get\s+an\s+api\s+key|maps\.googleapis|google\s+maps\s+platform/i;
+
+  const killGoogleMapsNodes = () => {
     document
       .querySelectorAll(
-        'script[src*="maps.googleapis.com"], script[src*="maps.gstatic.com"], .gm-err-container, .gm-style-cc, [class*="gm-err"]'
+        'script[src*="maps.googleapis.com"], script[src*="maps.gstatic.com"], link[href*="maps.googleapis.com"], iframe[src*="google.com/maps"], iframe[src*="maps.googleapis.com"], .gm-err-container, .gm-style-cc, .gm-style, [class*="gm-err"]'
       )
       .forEach((el) => {
         try {
           el.remove();
         } catch {
-          el.style.display = 'none';
+          el.style.setProperty('display', 'none', 'important');
         }
       });
-    document.querySelectorAll('div, span, p, a').forEach((el) => {
+  };
+
+  const scrub = () => {
+    killGoogleMapsNodes();
+    document.querySelectorAll('div, span, p, a, label, section, article').forEach((el) => {
+      if (el.getAttribute('data-genda-hidden-keymsg') === '1') return;
+      // Skip MapLibre markers / our own pins
+      if (el.closest?.('.maplibregl-marker, .genda-moto, .genda-pin, .user-dot, .genda-poi-wrap')) {
+        return;
+      }
       const t = String(el.textContent || '');
-      if (
-        /api\s*key\s*required|api\s*key\s*not\s*found|missing.?key.?map.?error|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website|this\s+page\s+can.?t\s+load\s+google\s+maps|google\s+maps\s+javascript\s+api|oops!\s*something\s+went\s+wrong|get\s+an\s+api\s+key/i.test(
-          t
-        ) &&
-        t.length < 420
-      ) {
+      if (KEY_MSG.test(t) && t.length < 480) {
         el.style.setProperty('display', 'none', 'important');
         el.setAttribute('data-genda-hidden-keymsg', '1');
         el.textContent = '';
       }
     });
   };
+
+  // Block Google Maps scripts from ever attaching
+  if (!window.__gendaBlockGoogleMaps) {
+    window.__gendaBlockGoogleMaps = true;
+    const blockSrc = (url) =>
+      /maps\.googleapis\.com|maps\.gstatic\.com|maps\.google\.com/i.test(String(url || ''));
+    const origAppend = Node.prototype.appendChild;
+    Node.prototype.appendChild = function gendaAppend(child) {
+      try {
+        if (child && child.tagName === 'SCRIPT' && blockSrc(child.src)) return child;
+        if (child && child.tagName === 'IFRAME' && blockSrc(child.src)) return child;
+      } catch {
+        /* ignore */
+      }
+      return origAppend.call(this, child);
+    };
+  }
+
   scrub();
+  [400, 1200, 3000, 6000].forEach((ms) => setTimeout(scrub, ms));
   if (!window.__gendaKeyScrubber) {
-    window.__gendaKeyScrubber = new MutationObserver(scrub);
+    window.__gendaKeyScrubber = new MutationObserver(() => {
+      if (window.__gendaScrubScheduled) return;
+      window.__gendaScrubScheduled = true;
+      requestAnimationFrame(() => {
+        window.__gendaScrubScheduled = false;
+        scrub();
+      });
+    });
     window.__gendaKeyScrubber.observe(document.documentElement, {
       childList: true,
       subtree: true,

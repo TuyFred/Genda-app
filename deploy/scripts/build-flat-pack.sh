@@ -12,7 +12,7 @@ if [[ "$OUT_ARG" = /* ]]; then
 else
   OUT="$ROOT/$OUT_ARG"
 fi
-VER="${GENDA_API_VERSION:-1.5.32}"
+VER="${GENDA_API_VERSION:-1.5.33}"
 STAMP="$(date +%Y%m%d-%H%M)"
 BUST="${VER}-${STAMP}"
 
@@ -72,6 +72,22 @@ cat > "$OUT/public/index.html" <<EOF
       #root { display: flex; height: 100%; flex: 1; }
     </style>
 ${CSS_LINKS}    <link rel="icon" href="/favicon.ico" />
+    <script>
+      (function(){
+        var bad=/maps\\.googleapis\\.com|maps\\.gstatic\\.com|maps\\.google\\.com/i;
+        var orig=Node.prototype.appendChild;
+        Node.prototype.appendChild=function(n){
+          try{ if(n&&n.tagName==='SCRIPT'&&bad.test(n.src||'')) return n; }catch(e){}
+          return orig.call(this,n);
+        };
+        document.addEventListener('DOMContentLoaded',function(){
+          document.querySelectorAll('div,span,p,a').forEach(function(el){
+            var t=String(el.textContent||'');
+            if(/api\\s*key\\s*required|google\\s+maps\\s+javascript/i.test(t)&&t.length<400){ el.style.display='none'; el.textContent=''; }
+          });
+        });
+      })();
+    </script>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>

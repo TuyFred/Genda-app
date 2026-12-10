@@ -17,9 +17,34 @@ import { useLanguage } from '../context/LanguageContext';
 import { watchPhoneGps } from '../utils/gps';
 
 /**
- * Web map: MapLibre GL + OpenFreeMap (OSM) with GENDA blue tint.
- * No Google Maps API key.
+ * Web map: MapLibre GL + OpenStreetMap raster (CARTO Voyager).
+ * Never loads Google Maps — no key prompts on the map.
  */
+
+function scrubApiKeyOverlays(root) {
+  if (typeof document === 'undefined') return;
+  const scope = root || document;
+  const re =
+    /api\s*key\s*required|api\s*key\s*not\s*found|google\s+maps|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website|get\s+an\s+api\s+key/i;
+  try {
+    scope.querySelectorAll?.('div, span, p, a, iframe, .gm-err-container, .gm-style').forEach((el) => {
+      const t = String(el.textContent || '');
+      const src = String(el.src || '');
+      if (/maps\.googleapis|google\.com\/maps/i.test(src) || (re.test(t) && t.length < 480)) {
+        el.setAttribute('data-genda-hidden-keymsg', '1');
+        el.style.setProperty('display', 'none', 'important');
+        if (el.tagName !== 'IFRAME') el.textContent = '';
+        try {
+          el.remove();
+        } catch {
+          /* ignore */
+        }
+      }
+    });
+  } catch {
+    /* ignore */
+  }
+}
 
 const MapCtx = createContext(null);
 
@@ -232,14 +257,15 @@ const MapView = forwardRef(function MapView(
   useEffect(() => {
     let cancelled = false;
     injectPinCss();
+    scrubApiKeyOverlays(document);
     const start = regionToCenter(initialRegion || region);
     const el = containerRef.current;
     if (!el) return undefined;
 
     let map;
+    let scrubObs = null;
     try {
-      // Raster-only basemap — OpenFreeMap vector styles throw
-      // "Expected value to be of type number, but found null" in MapLibre workers.
+      // Raster OpenStreetMap basemap only (CARTO) — never Google Maps
       map = new maplibregl.Map({
         container: el,
         style: GENDA_RASTER_STYLE,
@@ -252,6 +278,11 @@ const MapView = forwardRef(function MapView(
       });
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
       mapRef.current = map;
+      scrubApiKeyOverlays(el.parentElement || document);
+      if (typeof MutationObserver !== 'undefined') {
+        scrubObs = new MutationObserver(() => scrubApiKeyOverlays(el.parentElement || document));
+        scrubObs.observe(el.parentElement || document.body, { childList: true, subtree: true });
+      }
 
       let booted = false;
       const disarmTerrain = () => {
@@ -333,6 +364,7 @@ const MapView = forwardRef(function MapView(
     return () => {
       cancelled = true;
       try {
+        scrubObs?.disconnect?.();
         map?._gendaRo?.disconnect?.();
         map?.remove?.();
       } catch {

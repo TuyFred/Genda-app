@@ -57,22 +57,28 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
   }
   function scrub(){
     try{
+      document.querySelectorAll('script[src*="maps.googleapis"],script[src*="maps.gstatic"],iframe[src*="google.com/maps"],.gm-err-container,.gm-style').forEach(function(n){try{n.remove();}catch(e){}});
       var nodes=document.querySelectorAll('div,span,p,a,label');
       for(var i=0;i<nodes.length;i++){
         var el=nodes[i];
         if(el.id==='osm-badge'||el.id==='map') continue;
-        if(el.closest&&(el.closest('#map')||el.closest('.maplibregl-marker'))) continue;
+        if(el.closest&&(el.closest('.maplibregl-marker')||el.closest('.genda-moto')||el.closest('.genda-pin'))) continue;
         var t=String(el.textContent||'');
-        if(/api\\s*key|google\\s*maps|for\\s+development\\s+purposes\\s+only/i.test(t)&&t.length<320){
+        if(/api\\s*key|google\\s*maps|for\\s+development\\s+purposes\\s+only|get\\s+an\\s+api\\s+key|do\\s+you\\s+own\\s+this\\s+website/i.test(t)&&t.length<420){
           el.setAttribute('data-genda-hide','1');
+          el.style.cssText='display:none!important;height:0!important;opacity:0!important';
           el.textContent='';
         }
       }
     }catch(e){}
   }
   scrub();
-  // One follow-up scrub after style load — avoid full DOM walk every 1.5s
-  setTimeout(scrub,2500);
+  [500,1500,3000,6000].forEach(function(ms){ setTimeout(scrub,ms); });
+  if(window.MutationObserver){
+    try{
+      new MutationObserver(scrub).observe(document.documentElement,{childList:true,subtree:true,characterData:true});
+    }catch(e){}
+  }
 
   if(typeof maplibregl==='undefined'){
     document.body.innerHTML='<div style="padding:24px;font:600 14px system-ui;color:#1A3A6B">MapLibre failed to load. Check network.</div>';

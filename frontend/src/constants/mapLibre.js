@@ -78,5 +78,5 @@ export const MAP_BRAND = {
   drop: Colors.cta,
   rider: '#EAB308',
   user: Colors.primary,
-  badge: 'MapLibre · © OpenStreetMap',
+  badge: '© OpenStreetMap',
 };

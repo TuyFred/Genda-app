@@ -9,7 +9,7 @@ $backend = Join-Path $root 'backend'
 $staging = Join-Path $root 'deploy\UPLOAD-INTO-Genda-app'
 $zipPath = Join-Path $root 'deploy\UPLOAD-INTO-Genda-app.zip'
 $dist = Join-Path $frontend 'dist'
-$ver = '1.5.32'
+$ver = '1.5.33'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $bust = "$ver-$stamp"
 
@@ -72,6 +72,23 @@ $index = @"
     </style>
     $cssLinks
     <link rel="icon" href="/favicon.ico" />
+    <script>
+      (function(){
+        var bad=/maps\\.googleapis\\.com|maps\\.gstatic\\.com|maps\\.google\\.com/i;
+        var ap=/Node\\.prototype\\.appendChild/;
+        var orig=Node.prototype.appendChild;
+        Node.prototype.appendChild=function(n){
+          try{ if(n&&n.tagName==='SCRIPT'&&bad.test(n.src||'')) return n; }catch(e){}
+          return orig.call(this,n);
+        };
+        document.addEventListener('DOMContentLoaded',function(){
+          document.querySelectorAll('div,span,p,a').forEach(function(el){
+            var t=String(el.textContent||'');
+            if(/api\\s*key\\s*required|google\\s+maps\\s+javascript/i.test(t)&&t.length<400){ el.style.display='none'; el.textContent=''; }
+          });
+        });
+      })();
+    </script>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>

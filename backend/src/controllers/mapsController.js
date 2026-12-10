@@ -90,11 +90,10 @@ async function status(req, res) {
     socket_io: true,
     google_maps_enabled: false,
     google_maps_ok: false,
-    google_api_key_required: false,
     osm_ok: !!probe.ok,
     google_status: 'disabled',
     message:
-      'GENDA: MapLibre + OpenStreetMap (OpenFreeMap tiles), OSRM routes, Photon+Nominatim search, Expo Location GPS, Socket.IO tracking — no Google Maps API key.',
+      'GENDA map: MapLibre + OpenStreetMap (CARTO tiles), OSRM routes, Photon+Nominatim search, device GPS, Socket.IO tracking.',
   });
 }
 
