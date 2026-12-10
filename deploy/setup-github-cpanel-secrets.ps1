@@ -7,7 +7,10 @@ $repo = 'TuyFred/Genda-app'
 $hostName = 's2.bazasoft.com'
 $user = 'fbretcba'
 $appPath = '/home/fbretcba/Genda-app'
-$keyFile = Join-Path $env:USERPROFILE '.ssh\genda_github_actions'
+$keyFile = Join-Path $env:USERPROFILE '.ssh\genda_user_rsa'
+if (-not (Test-Path $keyFile)) {
+  $keyFile = Join-Path $env:USERPROFILE '.ssh\genda_github_actions'
+}
 if (-not (Test-Path $keyFile)) {
   $keyFile = Join-Path $env:USERPROFILE '.ssh\cpanel_ed25519'
 }

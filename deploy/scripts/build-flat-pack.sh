@@ -5,13 +5,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 FRONTEND="$ROOT/frontend"
 BACKEND="$ROOT/backend"
-OUT="${1:-$ROOT/deploy/flat-pack}"
+OUT_ARG="${1:-$ROOT/deploy/flat-pack}"
+# Always absolute — script cds into frontend later
+if [[ "$OUT_ARG" = /* ]]; then
+  OUT="$OUT_ARG"
+else
+  OUT="$ROOT/$OUT_ARG"
+fi
 VER="${GENDA_API_VERSION:-1.5.29}"
 STAMP="$(date +%Y%m%d-%H%M)"
 
 echo "[GENDA] build flat pack $VER → $OUT"
 rm -rf "$OUT"
 mkdir -p "$OUT/src" "$OUT/public/fonts" "$OUT/public/images" "$OUT/public/assets" "$OUT/public/brand" "$OUT/public/css"
+test -f "$BACKEND/app.js" || { echo "missing $BACKEND/app.js" >&2; exit 1; }
 
 export EXPO_PUBLIC_API_URL="${EXPO_PUBLIC_API_URL:-https://api.gnitafrica.com}"
 export EXPO_PUBLIC_SOCKET_URL="${EXPO_PUBLIC_SOCKET_URL:-https://api.gnitafrica.com}"
