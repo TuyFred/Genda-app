@@ -214,8 +214,14 @@ export function injectWebStyles() {
       });
     document.querySelectorAll('div, span, p, a').forEach((el) => {
       const t = String(el.textContent || '');
-      if (/api\s*key\s*required|api\s*key\s*not\s*found|missing.?key.?map.?error|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website/i.test(t) && t.length < 320) {
+      if (
+        /api\s*key\s*required|api\s*key\s*not\s*found|missing.?key.?map.?error|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website|this\s+page\s+can.?t\s+load\s+google\s+maps|google\s+maps\s+javascript\s+api|oops!\s*something\s+went\s+wrong|get\s+an\s+api\s+key/i.test(
+          t
+        ) &&
+        t.length < 420
+      ) {
         el.style.setProperty('display', 'none', 'important');
+        el.setAttribute('data-genda-hidden-keymsg', '1');
         el.textContent = '';
       }
     });

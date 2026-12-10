@@ -94,6 +94,29 @@ async function ensureMatchableVehicles() {
   ).catch(() => {});
 }
 
+/**
+ * On-duty verified riders with GPS but expired/missing trial were invisible to passengers
+ * (presence showed online=3, matchable=0). Restore a 14-day trial so they stay bookable.
+ */
+async function healOnlineMatchability() {
+  await query(
+    `UPDATE riders
+     SET subscription_status = 'trial',
+         subscription_expires_at = DATE_ADD(NOW(), INTERVAL 14 DAY),
+         admin_free_access = 1,
+         expiry_notified_at = NULL
+     WHERE is_online = 1
+       AND (is_verified = 1 OR IFNULL(admin_force_duty, 0) = 1)
+       AND current_lat IS NOT NULL
+       AND current_lng IS NOT NULL
+       AND IFNULL(subscription_status, '') <> 'blocked'
+       AND (
+         subscription_expires_at IS NULL
+         OR subscription_expires_at < NOW()
+       )`
+  ).catch(() => {});
+}
+
 const BUSY_RIDE_SQL = `
   EXISTS (
     SELECT 1 FROM rides ri
@@ -127,6 +150,7 @@ async function findNearbyRiders(
   await releaseExpiredOffersGlobal();
   await refreshOnlinePins();
   await ensureMatchableVehicles();
+  await healOnlineMatchability();
 
   // Must match book / assertRiderAvailable (GPS_FRESH_MINUTES) or nearby shows riders that book rejects.
   const freshMinutes = Number(GPS_FRESH_MINUTES) || 360;
@@ -268,6 +292,8 @@ async function findNearbyRiders(
 
 /** Count On-duty riders that pass match gates (ignore distance) — for empty-state hints. */
 async function countMatchableOnline(excludeIds = []) {
+  await ensureMatchableVehicles();
+  await healOnlineMatchability();
   const excluded = (excludeIds || []).map(Number).filter(Boolean);
   let sql = `
     SELECT COUNT(*) AS n

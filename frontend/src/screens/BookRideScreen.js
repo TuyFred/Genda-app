@@ -1379,7 +1379,6 @@ export default function BookRideScreen({ navigation, route }) {
                           {Number(farePrice).toLocaleString()} RWF
                         </Text>
                       </View>
-                      <Text style={styles.motoFareHint}>{t('passengerFareHint')}</Text>
                     </View>
                   ) : null}
                 </View>

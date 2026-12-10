@@ -74,8 +74,7 @@
   swapLocations: 'Hindura aho utangirira n’aho ujya',
   bookMotoCta: 'Tega motor',
   ordinaryMoto: 'Moto isanzwe',
-  passengerFareHint:
-    'Ibiciro bya RURA · ≤2 km = 500 RWF · Kigali 59.28/km · wishyura umumotari (amafaranga/MoMo hanze ya GENDA)',
+  passengerFareHint: '',
   riderOnlineFree: 'Ari kuri line',
   riderOnTrip: 'Ari ku rugendo',
   riderBusyHint: 'Afite umugenzi — hitamo umwe uri kuri line (icyatsi)',

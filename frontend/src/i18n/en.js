@@ -73,8 +73,7 @@ export default {
   swapLocations: 'Swap pickup and destination',
   bookMotoCta: 'Book moto ride',
   ordinaryMoto: 'Ordinary Moto',
-  passengerFareHint:
-    'RURA rates · short ≤2 km = 500 RWF · Kigali 59.28/km · pay the rider in cash/MoMo (outside GENDA)',
+  passengerFareHint: '',
   riderOnlineFree: 'Online',
   riderOnTrip: 'On trip',
   riderBusyHint: 'Busy with a passenger — pick a green Online motor',

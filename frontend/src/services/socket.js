@@ -94,7 +94,7 @@ function isDeadSessionError(err) {
 export function softResetSocket(reason = 'reset') {
   const now = Date.now();
   // Back off hard when cPanel workers return 400 / dead sessions
-  const minGap = failStreak >= 3 ? 25000 : failStreak >= 1 ? 12000 : 8000;
+  const minGap = failStreak >= 3 ? 45000 : failStreak >= 1 ? 20000 : 12000;
   if (now - lastResetAt < minGap) return;
   lastResetAt = now;
   if (resetTimer) {
@@ -103,14 +103,16 @@ export function softResetSocket(reason = 'reset') {
   }
   forceNewNext = true;
   disconnectSocket({ wipeListeners: false });
-  const delay = failStreak >= 4 ? 12000 : failStreak >= 2 ? 6000 : 2000;
+  // After repeated 400s, stop auto-retry for a while (HTTP nearby still works)
+  if (failStreak >= 5) {
+    pausedUntil = Date.now() + 180000;
+    return;
+  }
+  const delay = failStreak >= 4 ? 25000 : failStreak >= 2 ? 12000 : 5000;
   resetTimer = setTimeout(() => {
     resetTimer = null;
     if (cachedAuthToken && Date.now() >= pausedUntil) getSocket();
   }, delay);
-  if (typeof console !== 'undefined' && console.debug) {
-    console.debug('[socket] soft reset', reason, 'fails', failStreak);
-  }
 }
 
 /** @deprecated use softResetSocket */
@@ -121,9 +123,10 @@ export function hardResetSocket(reason = 'reset') {
 function noteSocketFailure(err) {
   failStreak += 1;
   const dead = isDeadSessionError(err);
-  // Pause reconnects when the host returns dead sessions (cPanel multi-worker 400)
-  if (dead || failStreak >= 3) {
-    pausedUntil = Date.now() + Math.min(90000, 10000 * Math.max(1, failStreak));
+  // Pause reconnects hard when the host returns dead sessions (cPanel multi-worker 400).
+  // Nearby / booking still work over HTTPS — socket is best-effort live updates only.
+  if (dead || failStreak >= 2) {
+    pausedUntil = Date.now() + Math.min(180000, 20000 * Math.max(1, failStreak));
   }
   if (dead) forceNewNext = true;
 }

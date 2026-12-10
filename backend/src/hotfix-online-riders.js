@@ -40,6 +40,7 @@ function install(app) {
       );
       const near = await findNearbyRiders(-1.9441, 30.0619, 80, null, []);
       const any = await findNearbyRiders(-1.9441, 30.0619, 20000, null, []);
+      const matchable = await countMatchableOnline([]);
       const nearest = any[0] || null;
       const nearestInRwanda = nearest
         ? isInRwanda(nearest.current_lat, nearest.current_lng)
@@ -49,11 +50,12 @@ function install(app) {
         success: true,
         message: 'OK',
         data: {
-          hotfix: 'online-riders-1.5.16',
+          hotfix: 'online-riders-1.5.32',
           online: Number(online?.n || 0),
           with_gps: Number(withGps?.n || 0),
           verified_online: Number(verifiedOnline?.n || 0),
           online_with_passenger: busyN,
+          matchable_total: matchable,
           matchable_near_kigali: near.length,
           nearest_km_from_kigali: nearest?.distanceKm ?? null,
           nearest_in_rwanda: nearestInRwanda,
