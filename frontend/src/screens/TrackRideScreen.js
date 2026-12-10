@@ -405,8 +405,8 @@ export default function TrackRideScreen({ route, navigation }) {
           }
         },
         {
-          timeInterval: 2000,
-          distanceInterval: 5,
+          timeInterval: 1200,
+          distanceInterval: 3,
         }
       );
       return true;
@@ -1259,9 +1259,9 @@ export default function TrackRideScreen({ route, navigation }) {
             coordinate={passengerLoc}
             title={isRider ? t('passengerLive') : t('myGps')}
             description={ride.passenger_name || t('liveTracking')}
-            pinColor={MapColors.passenger}
+            pinColor={MapColors.passenger || '#3B7DD8'}
             kind="passenger"
-            label="P"
+            label={String(ride.passenger_name || t('passenger') || 'P').slice(0, 10)}
             tracksViewChanges
           />
         ) : null}
@@ -1270,10 +1270,10 @@ export default function TrackRideScreen({ route, navigation }) {
             coordinate={riderLoc}
             title={isRider ? t('myGps') : t('riderLive')}
             description={ride.rider_name || t('liveTracking')}
-            pinColor={MapColors.rider}
+            pinColor={MapColors.rider || '#EAB308'}
             kind="rider"
-            label="▶"
-            tracksViewChanges={false}
+            label=""
+            tracksViewChanges
           />
         ) : null}
         {!isRider &&
@@ -1294,8 +1294,8 @@ export default function TrackRideScreen({ route, navigation }) {
                   description={`★ ${Number(r.rating_avg || 0).toFixed(1)}`}
                   pinColor="#16A34A"
                   kind="rider"
-                  label="▶"
-                  tracksViewChanges={false}
+                  label=""
+                  tracksViewChanges
                   onPress={() => setPreviewRider(r)}
                 />
               ))

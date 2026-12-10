@@ -307,7 +307,7 @@ export default function SendPackageScreen({ navigation }) {
                 title={r.full_name}
                 pinColor={GREEN}
                 kind="rider"
-                label="▶"
+                label=""
                 onPress={() => setPreviewRider(r)}
               />
             ))}

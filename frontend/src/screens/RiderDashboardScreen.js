@@ -512,7 +512,7 @@ export default function RiderDashboardScreen({ navigation }) {
               title={t('myGps')}
               pinColor={MapColors.rider}
               kind="rider"
-              label="▶"
+              label=""
               tracksViewChanges={false}
             />
           ) : null}
@@ -551,7 +551,7 @@ export default function RiderDashboardScreen({ navigation }) {
               title={r.full_name || t('motoRider')}
               pinColor={MapColors.rider}
               kind="rider"
-              label="▶"
+              label=""
               tracksViewChanges={false}
             />
           ))}

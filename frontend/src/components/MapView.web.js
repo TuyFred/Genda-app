@@ -129,19 +129,41 @@ function validLngLat(lng, lat) {
   return Number.isFinite(ln) && Number.isFinite(la) && Math.abs(la) <= 90 && Math.abs(ln) <= 180;
 }
 
+const MOTO_SVG =
+  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#fff" d="M5 17a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zm14 0a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM7.2 17.5h3.1l1.2-3.2h2.3l1.6 3.2H18l-1.4-4.2c-.2-.5-.7-.8-1.2-.8h-3.1l-.6-1.5H15V9.5H9.4c-.5 0-.9.3-1.1.7L6.8 13H5.2c-.7 0-1.2.6-1.1 1.3l.2 1.4c.1.5.5.8 1 .8h1.9z"/></svg>';
+const PERSON_SVG =
+  '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#fff" d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.3 0-10 1.7-10 5v2h20v-2c0-3.3-6.7-5-10-5z"/></svg>';
+
 function pinEl(color, label, kind, title) {
   if (kind === 'rider') {
     const d = document.createElement('div');
     d.className = 'genda-moto';
     if (color) d.style.background = color;
-    // Soft pulse for free/online green fleet pins
-    if (!color || String(color).toLowerCase() === '#22c55e') d.classList.add('pulse');
-    d.textContent = String(label || '▶').slice(0, 2);
+    const busy = String(color || '').toLowerCase() === '#d97706';
+    if (!busy) d.classList.add('pulse');
+    d.innerHTML = MOTO_SVG;
+    d.title = title || 'Moto';
     return d;
+  }
+  if (kind === 'passenger' || kind === 'person') {
+    const wrap = document.createElement('div');
+    wrap.className = 'genda-person-wrap';
+    const d = document.createElement('div');
+    d.className = 'genda-person';
+    if (color) d.style.background = color;
+    d.innerHTML = PERSON_SVG;
+    d.title = title || 'Person';
+    wrap.appendChild(d);
+    const nm = document.createElement('div');
+    nm.className = 'genda-person-label';
+    nm.textContent = String(label || title || 'P').slice(0, 12);
+    wrap.appendChild(nm);
+    return wrap;
   }
   if (kind === 'user') {
     const d = document.createElement('div');
     d.className = 'user-dot';
+    d.title = 'My GPS';
     return d;
   }
   if (POI_KIND_SET.has(kind) || title) {
@@ -167,6 +189,35 @@ function pinEl(color, label, kind, title) {
   return d;
 }
 
+/** Smooth live movement so moto / person pins glide on each GPS update. */
+function animateMarkerTo(marker, lng, lat, ms = 900) {
+  if (!marker || typeof marker.getLngLat !== 'function') return;
+  const start = marker.getLngLat();
+  if (!start) {
+    marker.setLngLat([lng, lat]);
+    return;
+  }
+  const fromLng = start.lng;
+  const fromLat = start.lat;
+  if (Math.abs(fromLng - lng) < 1e-7 && Math.abs(fromLat - lat) < 1e-7) return;
+  const prev = marker.__gendaAnim;
+  if (prev) cancelAnimationFrame(prev);
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const step = (now) => {
+    const t = typeof performance !== 'undefined' ? now : Date.now();
+    const p = Math.min(1, (t - t0) / ms);
+    const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    try {
+      marker.setLngLat([fromLng + (lng - fromLng) * ease, fromLat + (lat - fromLat) * ease]);
+    } catch {
+      return;
+    }
+    if (p < 1) marker.__gendaAnim = requestAnimationFrame(step);
+    else marker.__gendaAnim = null;
+  };
+  marker.__gendaAnim = requestAnimationFrame(step);
+}
+
 function injectPinCss() {
   if (typeof document === 'undefined' || document.getElementById('genda-maplibre-pins')) return;
   const style = document.createElement('style');
@@ -174,10 +225,13 @@ function injectPinCss() {
   style.textContent = `
     .maplibregl-ctrl-attrib { display: none !important; }
     .genda-pin{width:28px;height:28px;border-radius:14px;color:#fff;font:800 11px/28px system-ui,sans-serif;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.28);border:2px solid #fff;cursor:pointer}
-    .genda-moto{width:34px;height:34px;border-radius:17px;background:#EAB308;color:#fff;font:800 14px/34px system-ui,sans-serif;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.28);border:2px solid #fff;cursor:pointer}
+    .genda-moto{width:40px;height:40px;border-radius:20px;background:#16A34A;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 12px rgba(0,0,0,.32);border:2.5px solid #fff;cursor:pointer}
     .genda-moto.pulse{animation:genda-pulse 1.8s ease-out infinite}
-    @keyframes genda-pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.5)}70%{box-shadow:0 0 0 14px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
-    .user-dot{width:16px;height:16px;border-radius:8px;background:${Colors.primary};border:3px solid #fff;box-shadow:0 0 0 6px rgba(59,125,216,.22)}
+    @keyframes genda-pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.55)}70%{box-shadow:0 0 0 16px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+    .genda-person-wrap{display:flex;flex-direction:column;align-items:center;transform:translateY(-4px)}
+    .genda-person{width:36px;height:36px;border-radius:18px;background:#3B7DD8;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(0,0,0,.3);border:2.5px solid #fff;cursor:pointer}
+    .genda-person-label{margin-top:3px;max-width:90px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.95);color:#1A3A6B;font:700 10px/1.2 "DM Sans",system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.16);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .user-dot{width:18px;height:18px;border-radius:9px;background:${Colors.primary};border:3px solid #fff;box-shadow:0 0 0 6px rgba(59,125,216,.28)}
     .genda-poi-wrap{display:flex;flex-direction:column;align-items:center;transform:translateY(-6px);cursor:pointer}
     .genda-poi-label{margin-top:3px;max-width:110px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.94);color:#1A3A6B;font:700 10px/1.2 "DM Sans",system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.18);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
     .genda-map-badge{position:absolute;left:8px;bottom:8px;z-index:5;background:rgba(255,255,255,.92);color:#1A3A6B;font:700 10px/1.2 "DM Sans",system-ui,sans-serif;padding:4px 8px;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.16);pointer-events:none}
@@ -411,21 +465,25 @@ const MapView = forwardRef(function MapView(
         })
           .setLngLat(ll)
           .addTo(mapInstance);
+        gpsMarkerRef.current.__gendaLive = true;
         if (mapInstance.getZoom() < 16) {
           mapInstance.easeTo({ center: ll, zoom: 16, duration: 400 });
         }
       } else {
-        gpsMarkerRef.current.setLngLat(ll);
+        animateMarkerTo(gpsMarkerRef.current, lng, lat, 700);
       }
     };
 
     (async () => {
-      handle = await watchPhoneGps(draw, { timeInterval: 2000, distanceInterval: 4 });
+      handle = await watchPhoneGps(draw, { timeInterval: 1200, distanceInterval: 3 });
     })();
 
     return () => {
       cancelled = true;
       handle?.remove?.();
+      if (gpsMarkerRef.current?.__gendaAnim) {
+        cancelAnimationFrame(gpsMarkerRef.current.__gendaAnim);
+      }
       gpsMarkerRef.current?.remove?.();
       gpsMarkerRef.current = null;
     };
@@ -481,23 +539,39 @@ export function Marker({
   const onPressRef = useRef(onPress);
   onPressRef.current = onPress;
 
+  const hasCoord = !!(
+    coordinate && validLngLat(coordinate.longitude, coordinate.latitude)
+  );
+
   useEffect(() => {
-    if (!ctx?.ready || !ctx.map || !coordinate) return undefined;
-    if (!validLngLat(coordinate.longitude, coordinate.latitude)) return undefined;
+    if (!ctx?.ready || !ctx.map || !hasCoord || !coordinate) return undefined;
     const lng = Number(coordinate.longitude);
     const lat = Number(coordinate.latitude);
     const map = ctx.map;
     const color = pinColor || Colors.primary;
+    const liveKind = kind === 'rider' || kind === 'passenger' || kind === 'person' || kind === 'user';
     let marker;
     try {
       marker = new maplibregl.Marker({
         element: pinEl(
           color,
-          label || (kind === 'pickup' ? 'A' : kind === 'drop' ? 'B' : kind === 'rider' ? '▶' : '•'),
+          label ||
+            (kind === 'pickup'
+              ? 'A'
+              : kind === 'drop'
+                ? 'B'
+                : kind === 'passenger' || kind === 'person'
+                  ? 'P'
+                  : kind === 'rider'
+                    ? ''
+                    : '•'),
           kind,
           title
         ),
-        anchor: POI_KIND_SET.has(kind) || title ? 'bottom' : 'center',
+        anchor:
+          POI_KIND_SET.has(kind) || kind === 'passenger' || kind === 'person' || title
+            ? 'bottom'
+            : 'center',
       }).setLngLat([lng, lat]);
     } catch {
       return undefined;
@@ -505,36 +579,29 @@ export function Marker({
 
     const tip = [title, description].filter(Boolean).join('\n');
     if (tip) {
-      marker.setPopup(new maplibregl.Popup({ offset: 16 }).setText(tip));
+      marker.setPopup(new maplibregl.Popup({ offset: 18 }).setText(tip));
     }
     marker.getElement().addEventListener('click', (e) => {
       e.stopPropagation();
+      const ll = marker.getLngLat();
       onPressRef.current?.({
         nativeEvent: {
-          coordinate: { latitude: lat, longitude: lng },
+          coordinate: { latitude: ll?.lat ?? lat, longitude: ll?.lng ?? lng },
         },
       });
     });
     marker.addTo(map);
     markerRef.current = marker;
+    marker.__gendaLive = liveKind;
     ctx.markersRef.current.set(id, marker);
     return () => {
+      if (marker.__gendaAnim) cancelAnimationFrame(marker.__gendaAnim);
       marker.remove();
       ctx.markersRef.current.delete(id);
       markerRef.current = null;
     };
-  }, [
-    ctx?.ready,
-    ctx?.map,
-    coordinate?.latitude,
-    coordinate?.longitude,
-    pinColor,
-    title,
-    description,
-    kind,
-    label,
-    id,
-  ]);
+    // Recreate only when style/identity changes — live coords update via animate below
+  }, [ctx?.ready, ctx?.map, hasCoord, pinColor, title, description, kind, label, id]);
 
   useEffect(() => {
     if (!markerRef.current || !coordinate) return;
@@ -542,7 +609,8 @@ export function Marker({
     const lng = Number(coordinate.longitude);
     const lat = Number(coordinate.latitude);
     try {
-      markerRef.current.setLngLat([lng, lat]);
+      if (markerRef.current.__gendaLive) animateMarkerTo(markerRef.current, lng, lat, 850);
+      else markerRef.current.setLngLat([lng, lat]);
     } catch {
       /* ignore */
     }

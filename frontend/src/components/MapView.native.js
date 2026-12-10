@@ -325,7 +325,15 @@ export function Marker({
         kind: kind || 'pin',
         label:
           label ||
-          (kind === 'pickup' ? 'A' : kind === 'drop' ? 'B' : kind === 'rider' ? '▶' : '•'),
+          (kind === 'pickup'
+            ? 'A'
+            : kind === 'drop'
+              ? 'B'
+              : kind === 'passenger' || kind === 'person'
+                ? 'P'
+                : kind === 'rider'
+                  ? ''
+                  : '•'),
         title: title || '',
         description: description || '',
       },

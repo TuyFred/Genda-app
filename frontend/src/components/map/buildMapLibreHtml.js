@@ -40,10 +40,13 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
 .gm-err-container,.gm-err-message,[class*="gm-err"],[data-genda-hide="1"]{display:none!important;height:0!important;opacity:0!important}
 #osm-badge{position:fixed;left:8px;bottom:8px;z-index:5;background:rgba(255,255,255,.92);color:#1A3A6B;font:700 10px/1.2 system-ui,sans-serif;padding:4px 8px;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.16)}
 .genda-pin{width:28px;height:28px;border-radius:14px;color:#fff;font:800 11px/28px system-ui,sans-serif;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.28);border:2px solid #fff}
-.genda-moto{width:34px;height:34px;border-radius:17px;background:#EAB308;color:#fff;font:800 14px/34px system-ui,sans-serif;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.28);border:2px solid #fff}
+.genda-moto{width:40px;height:40px;border-radius:20px;background:#16A34A;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 12px rgba(0,0,0,.32);border:2.5px solid #fff}
 .genda-moto.pulse{animation:genda-pulse 1.8s ease-out infinite}
-@keyframes genda-pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.5)}70%{box-shadow:0 0 0 14px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
-.user-dot{width:16px;height:16px;border-radius:8px;background:#3B7DD8;border:3px solid #fff;box-shadow:0 0 0 6px rgba(59,125,216,.22)}
+@keyframes genda-pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.55)}70%{box-shadow:0 0 0 16px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+.genda-person-wrap{display:flex;flex-direction:column;align-items:center;transform:translateY(-4px)}
+.genda-person{width:36px;height:36px;border-radius:18px;background:#3B7DD8;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(0,0,0,.3);border:2.5px solid #fff}
+.genda-person-label{margin-top:3px;max-width:90px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.95);color:#1A3A6B;font:700 10px/1.2 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.16);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.user-dot{width:18px;height:18px;border-radius:9px;background:#3B7DD8;border:3px solid #fff;box-shadow:0 0 0 6px rgba(59,125,216,.28)}
 .genda-poi-wrap{display:flex;flex-direction:column;align-items:center;transform:translateY(-6px)}
 .genda-poi-label{margin-top:3px;max-width:110px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.94);color:#1A3A6B;font:700 10px/1.2 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.18);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
 </style>
@@ -150,19 +153,60 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
     }catch(e){ return false; }
   }
 
+  var MOTO_SVG='<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#fff" d="M5 17a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zm14 0a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM7.2 17.5h3.1l1.2-3.2h2.3l1.6 3.2H18l-1.4-4.2c-.2-.5-.7-.8-1.2-.8h-3.1l-.6-1.5H15V9.5H9.4c-.5 0-.9.3-1.1.7L6.8 13H5.2c-.7 0-1.2.6-1.1 1.3l.2 1.4c.1.5.5.8 1 .8h1.9z"/></svg>';
+  var PERSON_SVG='<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#fff" d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.3 0-10 1.7-10 5v2h20v-2c0-3.3-6.7-5-10-5z"/></svg>';
+
+  function animateMarkerTo(marker,lng,lat,ms){
+    if(!marker||typeof marker.getLngLat!=='function') return;
+    ms=ms||900;
+    var start=marker.getLngLat();
+    if(!start){ marker.setLngLat([lng,lat]); return; }
+    var fromLng=start.lng, fromLat=start.lat;
+    if(Math.abs(fromLng-lng)<1e-7&&Math.abs(fromLat-lat)<1e-7) return;
+    if(marker.__gendaAnim) cancelAnimationFrame(marker.__gendaAnim);
+    var t0=(typeof performance!=='undefined'?performance.now():Date.now());
+    function step(now){
+      var t=(typeof performance!=='undefined'?now:Date.now());
+      var p=Math.min(1,(t-t0)/ms);
+      var ease=p<0.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
+      try{ marker.setLngLat([fromLng+(lng-fromLng)*ease,fromLat+(lat-fromLat)*ease]); }catch(e){ return; }
+      if(p<1) marker.__gendaAnim=requestAnimationFrame(step);
+      else marker.__gendaAnim=null;
+    }
+    marker.__gendaAnim=requestAnimationFrame(step);
+  }
+
   function pinEl(color,label,kind,title){
     var poiKinds={hospital:1,pharmacy:1,market:1,church:1,mosque:1,school:1,fuel:1,bank:1,police:1,airport:1,hotel:1,bus:1,restaurant:1};
     if(kind==='rider'){
       var moto=document.createElement('div');
       moto.className='genda-moto';
       if(color) moto.style.background=color;
-      if(!color||String(color).toLowerCase()==='#22c55e') moto.classList.add('pulse');
-      moto.textContent=(label||'▶').toString().slice(0,2);
+      var busy=String(color||'').toLowerCase()==='#d97706';
+      if(!busy) moto.classList.add('pulse');
+      moto.innerHTML=MOTO_SVG;
+      moto.title=title||'Moto';
       return moto;
+    }
+    if(kind==='passenger'||kind==='person'){
+      var pwrap=document.createElement('div');
+      pwrap.className='genda-person-wrap';
+      var person=document.createElement('div');
+      person.className='genda-person';
+      if(color) person.style.background=color;
+      person.innerHTML=PERSON_SVG;
+      person.title=title||'Person';
+      pwrap.appendChild(person);
+      var plabel=document.createElement('div');
+      plabel.className='genda-person-label';
+      plabel.textContent=String(label||title||'P').slice(0,12);
+      pwrap.appendChild(plabel);
+      return pwrap;
     }
     if(kind==='user'){
       var u=document.createElement('div');
       u.className='user-dot';
+      u.title='My GPS';
       return u;
     }
     if(poiKinds[kind]||title){
@@ -251,13 +295,16 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
         seen[m.id]=1;
         var ll=[Number(m.longitude),Number(m.latitude)];
         if(!isFinite(ll[0])||!isFinite(ll[1])) return;
+        var live=m.kind==='rider'||m.kind==='passenger'||m.kind==='person'||m.kind==='user';
         if(markers[m.id]){
-          markers[m.id].setLngLat(ll);
+          if(live) animateMarkerTo(markers[m.id],ll[0],ll[1],850);
+          else markers[m.id].setLngLat(ll);
         }else{
-          var useBottom=!!(m.title||{hospital:1,pharmacy:1,market:1,church:1,mosque:1,school:1,fuel:1,bank:1,police:1,airport:1,hotel:1,bus:1,restaurant:1}[m.kind]);
+          var useBottom=!!(m.title||m.kind==='passenger'||m.kind==='person'||{hospital:1,pharmacy:1,market:1,church:1,mosque:1,school:1,fuel:1,bank:1,police:1,airport:1,hotel:1,bus:1,restaurant:1}[m.kind]);
           var marker=new maplibregl.Marker({element:pinEl(m.color,m.label,m.kind,m.title),anchor:useBottom?'bottom':'center'})
             .setLngLat(ll)
             .addTo(map);
+          marker.__gendaLive=live;
           marker.getElement().addEventListener('click',function(ev){
             ev.stopPropagation();
             post('markerPress',{id:m.id,latitude:m.latitude,longitude:m.longitude});
@@ -267,7 +314,11 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
         }
       });
       Object.keys(markers).forEach(function(id){
-        if(!seen[id]){ markers[id].remove(); delete markers[id]; }
+        if(!seen[id]){
+          if(markers[id].__gendaAnim) cancelAnimationFrame(markers[id].__gendaAnim);
+          markers[id].remove();
+          delete markers[id];
+        }
       });
     },
     syncPolys:function(list){
@@ -297,14 +348,20 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
     },
     setUser:function(lat,lng,show){
       if(!show){
-        if(userMarker){ userMarker.remove(); userMarker=null; }
+        if(userMarker){
+          if(userMarker.__gendaAnim) cancelAnimationFrame(userMarker.__gendaAnim);
+          userMarker.remove();
+          userMarker=null;
+        }
         return;
       }
       var la=Number(lat), ln=Number(lng);
       if(!isFinite(la)||!isFinite(ln)) return;
-      var ll=[ln,la];
-      if(userMarker) userMarker.setLngLat(ll);
-      else userMarker=new maplibregl.Marker({element:pinEl(null,null,'user'),anchor:'center'}).setLngLat(ll).addTo(map);
+      if(userMarker) animateMarkerTo(userMarker,ln,la,700);
+      else {
+        userMarker=new maplibregl.Marker({element:pinEl(null,null,'user'),anchor:'center'}).setLngLat([ln,la]).addTo(map);
+        userMarker.__gendaLive=true;
+      }
     }
   };
 })();

@@ -50,7 +50,7 @@ function install(app) {
         success: true,
         message: 'OK',
         data: {
-          hotfix: 'online-riders-1.5.32',
+          hotfix: 'online-riders-1.5.36',
           online: Number(online?.n || 0),
           with_gps: Number(withGps?.n || 0),
           verified_online: Number(verifiedOnline?.n || 0),
