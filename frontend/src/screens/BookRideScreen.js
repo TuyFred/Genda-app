@@ -858,7 +858,7 @@ export default function BookRideScreen({ navigation, route }) {
   const searchCard = (
     <View style={styles.searchCard}>
       <View style={styles.searchHead}>
-        <Text style={styles.searchEyebrow}>{t('whereGoing')}</Text>
+        <Text style={styles.searchEyebrow}>{t('whereWantToGo') || t('whereGoing')}</Text>
         <TouchableOpacity
           style={styles.searchToggle}
           onPress={() => {
@@ -891,15 +891,21 @@ export default function BookRideScreen({ navigation, route }) {
                   scrollInputIntoView(sheetScrollRef, pickupInputRef, {
                     keyboardHeight: kbHeight,
                     topGap: 16,
-                    aboveKeyboard: 240,
+                    aboveKeyboard: 260,
                   });
                 }}
                 placeholder={t('yourLiveLocation')}
                 placeholderTextColor={Colors.muted}
-                returnKeyType="search"
+                returnKeyType="next"
+                accessibilityLabel={t('fromLabel')}
               />
             </View>
-            <TouchableOpacity onPress={detectMyLocation} disabled={detecting} hitSlop={8}>
+            <TouchableOpacity
+              style={styles.locBtn}
+              onPress={detectMyLocation}
+              disabled={detecting}
+              hitSlop={8}
+            >
               {detecting ? (
                 <ActivityIndicator color={BOOK_GREEN} />
               ) : (
@@ -908,15 +914,22 @@ export default function BookRideScreen({ navigation, route }) {
             </TouchableOpacity>
           </View>
           <View style={styles.fieldDivider} />
-          <View style={[styles.field, picking === 'drop' && styles.fieldActive]}>
+          <View
+            style={[
+              styles.field,
+              styles.fieldDrop,
+              picking === 'drop' && styles.fieldActive,
+              picking === 'drop' && styles.fieldDropActive,
+            ]}
+          >
             <View style={styles.pinRed}>
-              <FontAwesome5 name="map-marker-alt" size={11} color="#fff" />
+              <FontAwesome5 name="map-marker-alt" size={12} color="#fff" />
             </View>
             <View style={styles.fieldTextCol}>
-              <Text style={styles.fieldLabel}>{t('toLabel')}</Text>
+              <Text style={[styles.fieldLabel, styles.fieldLabelDrop]}>{t('toLabel')}</Text>
               <TextInput
                 ref={dropInputRef}
-                style={styles.input}
+                style={[styles.input, styles.inputDrop]}
                 value={dropAddress}
                 onChangeText={(v) => onTypePlace('drop', v)}
                 onFocus={() => {
@@ -927,17 +940,19 @@ export default function BookRideScreen({ navigation, route }) {
                   scrollInputIntoView(sheetScrollRef, dropInputRef, {
                     keyboardHeight: kbHeight,
                     topGap: 16,
-                    aboveKeyboard: 240,
+                    aboveKeyboard: 260,
                   });
                 }}
                 placeholder={t('destinationPlaceholder')}
                 placeholderTextColor={Colors.muted}
                 returnKeyType="search"
                 onSubmitEditing={resolveTypedDestination}
+                accessibilityLabel={t('toLabel')}
               />
             </View>
             {dropAddress ? (
               <TouchableOpacity
+                style={styles.locBtn}
                 onPress={() => {
                   setDrop(null);
                   setDropAddress('');
@@ -950,7 +965,7 @@ export default function BookRideScreen({ navigation, route }) {
                 }}
                 hitSlop={8}
               >
-                <FontAwesome5 name="times-circle" size={15} color={Colors.muted} />
+                <FontAwesome5 name="times-circle" size={16} color={Colors.muted} />
               </TouchableOpacity>
             ) : null}
           </View>
@@ -1562,34 +1577,37 @@ const styles = StyleSheet.create({
   },
   searchCard: {
     backgroundColor: '#fff',
-    borderRadius: 20,
+    borderRadius: 22,
     paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 10,
+    paddingTop: 14,
+    paddingBottom: 12,
     marginBottom: 8,
     borderWidth: 1,
-    borderColor: 'rgba(26,29,38,0.06)',
+    borderColor: 'rgba(26,29,38,0.08)',
     ...(Platform.OS === 'web'
-      ? { boxShadow: '0 10px 28px rgba(12,14,22,0.12)' }
+      ? { boxShadow: '0 12px 32px rgba(12,14,22,0.14)' }
       : {
           shadowColor: '#0C0E16',
-          shadowOpacity: 0.12,
-          shadowRadius: 16,
-          shadowOffset: { width: 0, height: 6 },
-          elevation: 6,
+          shadowOpacity: 0.14,
+          shadowRadius: 18,
+          shadowOffset: { width: 0, height: 7 },
+          elevation: 7,
         }),
   },
   searchHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: 10,
     paddingHorizontal: 2,
   },
   searchEyebrow: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.muted,
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.onSurface,
+    letterSpacing: -0.2,
+    flex: 1,
+    paddingRight: 8,
   },
   searchToggle: {
     width: 28,
@@ -1661,50 +1679,77 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    minHeight: 58,
+  },
+  fieldDrop: {
+    backgroundColor: '#FFF8F7',
+    borderWidth: 1,
+    borderColor: 'rgba(239,68,68,0.18)',
+    marginTop: 2,
+  },
+  fieldDropActive: {
+    borderColor: DROP_RED,
+    backgroundColor: '#FFF1F0',
   },
   fieldActive: { backgroundColor: Colors.primarySoft },
   fieldTextCol: { flex: 1, minWidth: 0 },
   fieldLabel: {
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '800',
     color: Colors.muted,
     textTransform: 'uppercase',
-    letterSpacing: 0.4,
+    letterSpacing: 0.5,
+    marginBottom: 2,
   },
+  fieldLabelDrop: { color: DROP_RED },
   fieldDivider: {
     height: 1,
-    backgroundColor: 'rgba(26,29,38,0.06)',
-    marginLeft: 28,
-    marginVertical: 2,
+    backgroundColor: 'rgba(26,29,38,0.08)',
+    marginLeft: 30,
+    marginVertical: 4,
   },
   dotGreen: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
     backgroundColor: BOOK_GREEN,
   },
   pinRed: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: DROP_RED,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  input: {
-    paddingVertical: Platform.OS === 'web' ? 2 : 0,
-    color: Colors.onSurface,
-    fontSize: 15,
-    fontWeight: '700',
-    ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
-  },
-  swapBtn: {
+  locBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F0FDF4',
+  },
+  input: {
+    paddingVertical: Platform.OS === 'web' ? 4 : 2,
+    color: Colors.onSurface,
+    fontSize: 16,
+    fontWeight: '700',
+    minHeight: 28,
+    ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
+  },
+  inputDrop: {
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  swapBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: '#F0FDF4',
     borderWidth: 1,
     borderColor: 'rgba(22,163,74,0.25)',

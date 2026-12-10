@@ -31,7 +31,7 @@ jobs:
         env:
           EXPO_PUBLIC_API_URL: https://api.gnitafrica.com
           EXPO_PUBLIC_SOCKET_URL: https://api.gnitafrica.com
-          GENDA_API_VERSION: '1.5.36'
+          GENDA_API_VERSION: '1.5.37'
         run: |
           chmod +x deploy/scripts/build-flat-pack.sh
           deploy/scripts/build-flat-pack.sh deploy/flat-pack
@@ -63,4 +63,4 @@ jobs:
         run: |
           sleep 12
           curl -fsS "https://api.gnitafrica.com/health" | tee /tmp/health.json
-          grep -q '"version":"1.5.36"' /tmp/health.json || grep -q '"success":true' /tmp/health.json
+          grep -q '"version":"1.5.37"' /tmp/health.json || grep -q '"success":true' /tmp/health.json

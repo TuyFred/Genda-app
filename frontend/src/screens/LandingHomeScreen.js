@@ -119,7 +119,9 @@ export default function LandingHomeScreen({ navigation }) {
   }, [user, t]);
 
   const title = isRider ? t('riderDuty') : t('bookYourMoto') || t('bookARide');
-  const searchLabel = isRider ? t('goOnDuty') : t('whereGoing') || t('whereWantToGo');
+  const searchLabel = isRider
+    ? t('goOnDuty')
+    : t('whereWantToGo') || t('whereGoing') || 'Where do you want to go?';
 
   return (
     <View style={styles.root}>
@@ -157,13 +159,16 @@ export default function LandingHomeScreen({ navigation }) {
 
             <TouchableOpacity style={styles.searchRow} onPress={goBook} activeOpacity={0.88}>
               <View style={styles.pinWrap}>
-                <FontAwesome5 name="map-marker-alt" size={11} color={Colors.primary} solid />
+                <FontAwesome5 name="map-marker-alt" size={14} color="#EF4444" solid />
               </View>
-              <Text style={styles.searchPlaceholder} numberOfLines={1}>
-                {searchLabel}
-              </Text>
+              <View style={styles.searchTextCol}>
+                <Text style={styles.searchHint}>{t('toLabel') || 'Destination'}</Text>
+                <Text style={styles.searchPlaceholder} numberOfLines={1}>
+                  {searchLabel}
+                </Text>
+              </View>
               <View style={styles.goBtn}>
-                <FontAwesome5 name="arrow-right" size={11} color="#fff" solid />
+                <FontAwesome5 name="search" size={12} color="#fff" solid />
               </View>
             </TouchableOpacity>
           </View>
@@ -318,35 +323,54 @@ const styles = StyleSheet.create({
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F4F8FD',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    paddingLeft: 8,
-    paddingRight: 4,
-    paddingVertical: 4,
-    gap: 8,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: 'rgba(239,68,68,0.22)',
+    paddingLeft: 10,
+    paddingRight: 6,
+    paddingVertical: 8,
+    gap: 10,
+    minHeight: 58,
+    ...Platform.select({
+      web: { boxShadow: '0 6px 18px rgba(26,58,107,0.08)' },
+      default: {
+        shadowColor: '#1A3A6B',
+        shadowOpacity: 0.08,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 3,
+      },
+    }),
   },
   pinWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    backgroundColor: '#fff',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFF1F0',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: 'rgba(239,68,68,0.2)',
+  },
+  searchTextCol: { flex: 1, minWidth: 0 },
+  searchHint: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#EF4444',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 2,
   },
   searchPlaceholder: {
-    flex: 1,
-    color: Colors.muted,
-    fontWeight: '600',
-    fontSize: 13,
+    color: Colors.onSurface,
+    fontWeight: '700',
+    fontSize: 15,
   },
   goBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: Colors.cta,
     alignItems: 'center',
     justifyContent: 'center',

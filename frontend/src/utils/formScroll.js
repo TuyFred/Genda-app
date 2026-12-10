@@ -9,11 +9,30 @@ function scrollWebField(scroll, field, topGap) {
       field?._node,
       field?.getNode?.(),
       field?.firstChild,
+      typeof field?.querySelector === 'function' ? field.querySelector('input,textarea') : null,
     ].filter(Boolean);
 
     for (const el of candidates) {
       if (el && typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ block: 'center', behavior: 'smooth', inline: 'nearest' });
+        // Mobile browsers: keep field above soft keyboard via visualViewport
+        try {
+          const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+          if (vv && typeof el.getBoundingClientRect === 'function') {
+            const rect = el.getBoundingClientRect();
+            const visibleBottom = vv.height - 24;
+            if (rect.bottom > visibleBottom) {
+              const delta = rect.bottom - visibleBottom + 48;
+              window.scrollBy?.({ top: delta, behavior: 'smooth' });
+              if (scroll && typeof scroll.scrollTo === 'function') {
+                // Also nudge RN ScrollView if present
+                scroll.scrollTo({ y: Math.max(0, (scroll.contentOffset?.y || 0) + delta), animated: true });
+              }
+            }
+          }
+        } catch {
+          /* ignore */
+        }
         return true;
       }
     }

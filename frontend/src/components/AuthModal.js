@@ -102,8 +102,8 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
       setKbHeight(h);
       if (focusedKeyRef.current && fieldRefs[focusedKeyRef.current]) {
         scrollInputIntoView(scrollRef, fieldRefs[focusedKeyRef.current], {
-          topGap: 16,
-          aboveKeyboard: 240,
+          topGap: 12,
+          aboveKeyboard: 280,
           keyboardHeight: h,
         });
       }
@@ -118,8 +118,8 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
   const focusScroll = (key) => () => {
     focusedKeyRef.current = key;
     scrollInputIntoView(scrollRef, fieldRefs[key], {
-      topGap: 16,
-      aboveKeyboard: 240,
+      topGap: 12,
+      aboveKeyboard: 280,
       keyboardHeight: kbHeight || 280,
     });
   };
@@ -224,9 +224,9 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
 
   const title =
     mode === 'login'
-      ? t('welcomeBack')
+      ? null
       : mode === 'register'
-        ? t('createAccount') || 'Sign Up'
+        ? null
         : mode === 'forgot'
           ? t('forgotTitle')
           : t('setNewPassword');
@@ -236,8 +236,8 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
       <View style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.centerWrap}
+          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+          style={[styles.centerWrap, kbHeight > 0 && styles.centerWrapKb]}
           pointerEvents="box-none"
           keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 0}
         >
@@ -246,8 +246,9 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
               styles.card,
               {
                 width: cardWidth,
-                maxHeight: cardMaxH,
+                maxHeight: kbHeight > 0 ? Math.max(320, cardMaxH - 8) : cardMaxH,
                 paddingHorizontal: isPhone ? 16 : 22,
+                marginTop: kbHeight > 0 ? 8 : 0,
               },
             ]}
             onPress={(e) => e.stopPropagation()}
@@ -260,7 +261,7 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
               <GendaLogo size={28} framed />
             </View>
 
-            {mode !== 'login' ? (
+            {title ? (
               <Text style={[styles.title, isPhone && styles.titlePhone]}>{title}</Text>
             ) : null}
             {formMessage ? (
@@ -575,6 +576,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  centerWrapKb: {
+    justifyContent: 'flex-start',
+    paddingTop: 8,
+  },
   card: {
     backgroundColor: Colors.surface,
     borderRadius: 22,
@@ -652,17 +657,22 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: Colors.border,
     borderRadius: 14,
-    backgroundColor: '#F7FAFE',
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 14,
-    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
-    minHeight: 54,
-    fontSize: 16,
+    paddingVertical: Platform.OS === 'ios' ? 15 : 13,
+    minHeight: 56,
+    fontSize: 17,
+    fontWeight: '600',
     color: Colors.onSurface,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
   inputFocused: {
     borderColor: Colors.primary,
     backgroundColor: '#FFFFFF',
+    ...Platform.select({
+      web: { boxShadow: '0 0 0 3px rgba(59,125,216,0.18)' },
+      default: {},
+    }),
   },
   inputError: {
     borderColor: Colors.danger,
@@ -680,14 +690,15 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: Colors.border,
     borderRadius: 14,
-    backgroundColor: '#F7FAFE',
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 14,
-    minHeight: 54,
+    minHeight: 56,
   },
   passInput: {
     flex: 1,
-    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
-    fontSize: 16,
+    paddingVertical: Platform.OS === 'ios' ? 15 : 13,
+    fontSize: 17,
+    fontWeight: '600',
     color: Colors.onSurface,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },

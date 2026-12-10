@@ -68,8 +68,8 @@ export default function RegisterScreen({ navigation }) {
       if (focusedRef.current) {
         scrollInputIntoView(scrollRef, focusedRef.current, {
           keyboardHeight: h,
-          topGap: 16,
-          aboveKeyboard: 240,
+          topGap: 12,
+          aboveKeyboard: 280,
         });
       }
     });
@@ -89,8 +89,8 @@ export default function RegisterScreen({ navigation }) {
     focusedRef.current = fieldRefs[key];
     scrollInputIntoView(scrollRef, fieldRefs[key], {
       keyboardHeight: kbHeight,
-      topGap: 16,
-      aboveKeyboard: 240,
+      topGap: 12,
+      aboveKeyboard: 280,
     });
   };
 
@@ -112,8 +112,8 @@ export default function RegisterScreen({ navigation }) {
     if (first && fieldRefs[first]?.current) {
       scrollInputIntoView(scrollRef, fieldRefs[first], {
         keyboardHeight: kbHeight,
-        topGap: 16,
-        aboveKeyboard: 240,
+        topGap: 12,
+        aboveKeyboard: 280,
       });
     }
     return { ok: Object.keys(next).length === 0, phone, missing: next };
@@ -175,7 +175,7 @@ export default function RegisterScreen({ navigation }) {
     <AnimatedScreen>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
         <ScrollView
@@ -183,35 +183,32 @@ export default function RegisterScreen({ navigation }) {
           contentContainerStyle={[
             styles.scroll,
             {
-              paddingTop: keyboardOpen ? insets.top + 6 : insets.top + 16,
-              paddingBottom: Math.max(insets.bottom, 16) + 56 + kbHeight + (keyboardOpen ? 100 : 0),
+              paddingTop: Math.max(insets.top, 12) + (keyboardOpen ? 4 : 12),
+              paddingBottom:
+                Math.max(insets.bottom, 20) + 72 + (keyboardOpen ? kbHeight + 48 : 24),
             },
           ]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
           showsVerticalScrollIndicator={false}
-          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          automaticallyAdjustKeyboardInsets
+          contentInsetAdjustmentBehavior="always"
         >
-          {!keyboardOpen ? (
-            <TouchableOpacity
-              onPress={() => {
-                if (navigation.canGoBack?.()) navigation.goBack();
-                else navigation.navigate('Landing');
-              }}
-              style={styles.back}
-            >
-              <Text style={styles.backText}>← {t('backHome') || 'Back'}</Text>
-            </TouchableOpacity>
-          ) : null}
+          <TouchableOpacity
+            onPress={() => {
+              if (navigation.canGoBack?.()) navigation.goBack();
+              else navigation.navigate('Landing');
+            }}
+            style={[styles.back, keyboardOpen && styles.backCompact]}
+          >
+            <Text style={styles.backText}>← {t('backHome') || 'Back'}</Text>
+          </TouchableOpacity>
 
-          <View style={[styles.hero, keyboardOpen && styles.heroCompact]}>
-            {!keyboardOpen ? (
+          {!keyboardOpen ? (
+            <View style={styles.brandOnly}>
               <Image source={require('../../assets/app-logo.png')} style={styles.appIcon} />
-            ) : null}
-            <Text style={[styles.title, keyboardOpen && styles.titleCompact]}>
-              {t('signUp') || 'Sign Up'}
-            </Text>
-          </View>
+            </View>
+          ) : null}
 
           {banner && !keyboardOpen ? (
             <View
@@ -228,25 +225,23 @@ export default function RegisterScreen({ navigation }) {
             </View>
           ) : null}
 
-          {!keyboardOpen ? (
-            <View style={styles.roleRow}>
-              {['passenger', 'rider'].map((r) => {
-                const on = role === r;
-                return (
-                  <TouchableOpacity
-                    key={r}
-                    style={[styles.roleChip, on && styles.roleChipActive]}
-                    onPress={() => setRole(r)}
-                    activeOpacity={0.88}
-                  >
-                    <Text style={[styles.roleText, on && styles.roleTextActive]}>
-                      {r === 'passenger' ? t('passenger') : t('motoRider')}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          ) : null}
+          <View style={[styles.roleRow, keyboardOpen && styles.roleRowCompact]}>
+            {['passenger', 'rider'].map((r) => {
+              const on = role === r;
+              return (
+                <TouchableOpacity
+                  key={r}
+                  style={[styles.roleChip, on && styles.roleChipActive]}
+                  onPress={() => setRole(r)}
+                  activeOpacity={0.88}
+                >
+                  <Text style={[styles.roleText, on && styles.roleTextActive]}>
+                    {r === 'passenger' ? t('passenger') : t('motoRider')}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
 
           {role === 'rider' ? (
             <View ref={fieldRefs.national_id} collapsable={false} style={styles.fieldBlock}>
@@ -317,57 +312,47 @@ export default function RegisterScreen({ navigation }) {
             />
           </View>
 
-          {!keyboardOpen ? (
-            <>
-              <TouchableOpacity
-                style={styles.termsRow}
-                onPress={() => {
-                  setAgreed((v) => !v);
-                  if (errors.terms) setErrors((e) => ({ ...e, terms: null }));
-                }}
-                activeOpacity={0.85}
+          <TouchableOpacity
+            style={styles.termsRow}
+            onPress={() => {
+              setAgreed((v) => !v);
+              if (errors.terms) setErrors((e) => ({ ...e, terms: null }));
+            }}
+            activeOpacity={0.85}
+          >
+            <View style={[styles.check, agreed && styles.checkOn]}>
+              {agreed ? <FontAwesome5 name="check" size={10} color="#fff" solid /> : null}
+            </View>
+            <Text style={styles.termsText}>
+              {t('agreeTermsPrefix')}{' '}
+              <Text
+                style={styles.termsLink}
+                onPress={() => appNavigate(navigation, 'PrivacyPolicy')}
               >
-                <View style={[styles.check, agreed && styles.checkOn]}>
-                  {agreed ? <FontAwesome5 name="check" size={10} color="#fff" solid /> : null}
-                </View>
-                <Text style={styles.termsText}>
-                  {t('agreeTermsPrefix')}{' '}
-                  <Text
-                    style={styles.termsLink}
-                    onPress={() => appNavigate(navigation, 'PrivacyPolicy')}
-                  >
-                    {t('termsAndPrivacy')}
-                  </Text>
-                </Text>
-              </TouchableOpacity>
-              {errors.terms ? <Text style={styles.errorText}>{errors.terms}</Text> : null}
+                {t('termsAndPrivacy')}
+              </Text>
+            </Text>
+          </TouchableOpacity>
+          {errors.terms ? <Text style={styles.errorText}>{errors.terms}</Text> : null}
 
-              <GendaButton
-                title={t('register') || 'Continue'}
-                onPress={onSubmit}
-                loading={loading}
-                haptic="medium"
-                style={styles.btn}
-              />
+          <GendaButton
+            title={t('register') || 'Continue'}
+            onPress={onSubmit}
+            loading={loading}
+            haptic="medium"
+            style={styles.btn}
+          />
 
-              <GendaButton
-                title={t('signIn')}
-                variant="muted"
-                haptic="light"
-                onPress={() => navigation.navigate('Login')}
-                style={styles.authLinkBtn}
-                textStyle={styles.link}
-              />
-            </>
-          ) : (
+          {!keyboardOpen ? (
             <GendaButton
-              title={t('register') || 'Continue'}
-              onPress={onSubmit}
-              loading={loading}
-              haptic="medium"
-              style={styles.btn}
+              title={t('signIn')}
+              variant="muted"
+              haptic="light"
+              onPress={() => navigation.navigate('Login')}
+              style={styles.authLinkBtn}
+              textStyle={styles.link}
             />
-          )}
+          ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </AnimatedScreen>
@@ -393,35 +378,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  backText: { color: Colors.primary, fontSize: 14, fontWeight: '700' },
-  hero: {
-    backgroundColor: Colors.surface,
-    borderRadius: 16,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    alignItems: 'center',
-  },
-  heroCompact: {
-    paddingVertical: 6,
+  backCompact: {
     marginBottom: 6,
+    paddingVertical: 6,
+  },
+  backText: { color: Colors.primary, fontSize: 14, fontWeight: '700' },
+  brandOnly: {
+    alignItems: 'center',
+    marginBottom: 14,
   },
   appIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignSelf: 'center',
-    marginBottom: 8,
   },
-  title: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: Colors.onSurface,
-    textAlign: 'center',
-  },
-  titleCompact: { fontSize: 18 },
   banner: {
     borderRadius: 12,
     paddingVertical: 10,
@@ -449,6 +420,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
+  roleRowCompact: {
+    marginBottom: 8,
+    padding: 3,
+  },
   roleChip: {
     flex: 1,
     paddingVertical: 11,
@@ -461,10 +436,10 @@ const styles = StyleSheet.create({
   fieldBlock: {
     backgroundColor: Colors.surface,
     borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 2,
-    marginBottom: 10,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 4,
+    marginBottom: 12,
     borderWidth: 1,
     borderColor: Colors.border,
   },

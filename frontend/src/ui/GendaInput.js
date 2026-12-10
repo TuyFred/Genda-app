@@ -100,7 +100,7 @@ export default function GendaInput({
 }
 
 const styles = StyleSheet.create({
-  wrap: { marginBottom: 14 },
+  wrap: { marginBottom: 6 },
   label: {
     ...Typography.label,
     color: Colors.muted,
@@ -110,9 +110,10 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderRadius: Radius.md,
     paddingHorizontal: 14,
-    minHeight: 54,
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: '#FFFFFF',
   },
   fieldFocused: {
     ...Platform.select({
@@ -133,8 +134,9 @@ const styles = StyleSheet.create({
     ...Typography.body,
     flex: 1,
     color: Colors.onSurface,
-    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
-    fontSize: 16,
+    paddingVertical: Platform.OS === 'ios' ? 15 : 13,
+    fontSize: 17,
+    fontWeight: '600',
     lineHeight: 22,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },

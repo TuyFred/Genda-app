@@ -15,8 +15,7 @@ import { DEFAULT_COUNTRY, searchCountries } from '../constants/countries';
 import { composeE164, splitPhone } from '../utils/phone';
 
 /**
- * Compact country dial box + phone number field.
- * Country is a small selectable/searchable box; number types freely.
+ * Unified country dial + national number — one clear phone bar.
  */
 export default function PhoneInputField({ label, value, onChangeE164, t, onFocus, error }) {
   const { height } = useWindowDimensions();
@@ -25,6 +24,7 @@ export default function PhoneInputField({ label, value, onChangeE164, t, onFocus
   const [national, setNational] = useState(parsed.national);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     const stored = String(value || '').replace(/\D/g, '');
@@ -74,21 +74,36 @@ export default function PhoneInputField({ label, value, onChangeE164, t, onFocus
     <View style={[styles.wrap, open && styles.wrapOpen]}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
 
-      <View style={styles.numberRow}>
+      <View
+        style={[
+          styles.bar,
+          focused && styles.barFocused,
+          error && styles.barError,
+        ]}
+      >
         <TouchableOpacity
-          style={[styles.countryBtn, error && styles.fieldError]}
+          style={styles.countryBtn}
           onPress={() => {
             setOpen((v) => !v);
             setQuery('');
           }}
           activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel={`Country code +${country.dial}`}
         >
+          <Text style={styles.flagHint}>{country.iso || 'RW'}</Text>
           <Text style={styles.countryDial}>+{country.dial}</Text>
-          <FontAwesome5 name={open ? 'chevron-up' : 'chevron-down'} size={10} color={Colors.muted} />
+          <FontAwesome5
+            name={open ? 'chevron-up' : 'chevron-down'}
+            size={10}
+            color={Colors.primary}
+          />
         </TouchableOpacity>
 
+        <View style={styles.sep} />
+
         <TextInput
-          style={[styles.number, error && styles.fieldError]}
+          style={styles.number}
           value={national}
           onChangeText={onNational}
           keyboardType="phone-pad"
@@ -99,10 +114,13 @@ export default function PhoneInputField({ label, value, onChangeE164, t, onFocus
           selectionColor={Colors.primary}
           textContentType="telephoneNumber"
           autoComplete="tel"
+          importantForAutofill="yes"
           onFocus={() => {
+            setFocused(true);
             setOpen(false);
             onFocus?.();
           }}
+          onBlur={() => setFocused(false)}
         />
       </View>
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -132,6 +150,7 @@ export default function PhoneInputField({ label, value, onChangeE164, t, onFocus
                   style={[styles.row, item.iso === country.iso && styles.rowOn]}
                   onPress={() => pickCountry(item)}
                 >
+                  <Text style={styles.rowIso}>{item.iso}</Text>
                   <Text style={styles.rowName}>{item.name}</Text>
                   <Text style={styles.rowDial}>+{item.dial}</Text>
                 </TouchableOpacity>
@@ -145,42 +164,78 @@ export default function PhoneInputField({ label, value, onChangeE164, t, onFocus
 }
 
 const styles = StyleSheet.create({
-  wrap: { marginBottom: 14, zIndex: 1 },
+  wrap: { marginBottom: 6, zIndex: 1 },
   wrapOpen: { zIndex: 40 },
   label: { fontSize: 12, fontWeight: '700', color: Colors.muted, marginBottom: 8 },
-  numberRow: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 56,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
+    ...Platform.select({
+      web: { outlineStyle: 'none' },
+      default: {},
+    }),
+  },
+  barFocused: {
+    borderColor: Colors.primary,
+    backgroundColor: '#fff',
+    ...Platform.select({
+      ios: {
+        shadowColor: Colors.primary,
+        shadowOpacity: 0.16,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+      },
+      android: { elevation: 2 },
+      web: { boxShadow: '0 0 0 3px rgba(59,125,216,0.18)' },
+      default: {},
+    }),
+  },
+  barError: {
+    borderColor: Colors.danger,
+    backgroundColor: 'rgba(229,72,77,0.04)',
+  },
   countryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    borderRadius: 14,
+    gap: 6,
+    paddingLeft: 12,
+    paddingRight: 10,
+    paddingVertical: 12,
     backgroundColor: Colors.primarySoft,
-    paddingHorizontal: 10,
-    minWidth: 74,
-    maxWidth: 86,
-    minHeight: 54,
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    minWidth: 96,
   },
-  countryDial: { fontSize: 14, fontWeight: '800', color: Colors.primary },
-  fieldError: { borderColor: Colors.danger },
-  errorText: { marginTop: 6, color: Colors.danger, fontSize: 12, fontWeight: '600' },
+  flagHint: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: Colors.primary,
+    letterSpacing: 0.4,
+  },
+  countryDial: { fontSize: 16, fontWeight: '800', color: Colors.primary },
+  sep: {
+    width: 1,
+    alignSelf: 'stretch',
+    backgroundColor: Colors.border,
+  },
   number: {
     flex: 1,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    borderRadius: 14,
-    backgroundColor: '#F7FAFE',
-    paddingHorizontal: 14,
-    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
-    fontSize: 16,
-    fontWeight: '600',
-    color: Colors.onSurface,
     minWidth: 0,
-    minHeight: 54,
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 15 : 13,
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    color: Colors.onSurface,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null),
   },
+  errorText: { marginTop: 6, color: Colors.danger, fontSize: 12, fontWeight: '600' },
   dropdown: {
     marginTop: 8,
     borderWidth: 1,
@@ -203,7 +258,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
     paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingVertical: 12,
     fontSize: 15,
     color: Colors.onSurface,
     backgroundColor: Colors.primarySoft,
@@ -212,13 +267,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 11,
+    paddingVertical: 12,
     paddingHorizontal: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
+    gap: 8,
   },
   rowOn: { backgroundColor: Colors.primarySoft },
+  rowIso: {
+    width: 28,
+    fontSize: 11,
+    fontWeight: '800',
+    color: Colors.primary,
+  },
   rowName: { fontWeight: '700', color: Colors.onSurface, flex: 1, marginRight: 8 },
-  rowDial: { fontWeight: '800', color: Colors.primary },
+  rowDial: { fontWeight: '800', color: Colors.primary, fontSize: 15 },
   empty: { color: Colors.muted, textAlign: 'center', padding: 16 },
 });
