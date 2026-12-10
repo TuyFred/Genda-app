@@ -219,7 +219,7 @@ export function injectWebStyles() {
   }
 
   const KEY_MSG =
-    /api\s*key\s*required|api\s*key\s*not\s*found|missing.?key.?map.?error|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website|this\s+page\s+can.?t\s+load\s+google\s+maps|google\s+maps\s+javascript\s+api|oops!\s*something\s+went\s+wrong|get\s+an\s+api\s+key|maps\.googleapis|google\s+maps\s+platform/i;
+    /api\s*key\s*required|api\s*key\s*not\s*found|carto\.com\/basemaps|missing.?key.?map.?error|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website|this\s+page\s+can.?t\s+load\s+google\s+maps|google\s+maps\s+javascript\s+api|oops!\s*something\s+went\s+wrong|get\s+an\s+api\s+key|maps\.googleapis|google\s+maps\s+platform/i;
 
   const killGoogleMapsNodes = () => {
     document

@@ -14,13 +14,13 @@ export const STREET_TILE = {
   /** Legacy Leaflet-compatible raster URLs (fallback / tools) */
   leaflet: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
   leafletSubdomains: 'abc',
-  native: 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-  fallbackLeaflet: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-  fallbackLeafletSubdomains: 'abcd',
-  fallbackNative: 'https://tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
+  native: 'https://tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
+  fallbackLeaflet: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  fallbackLeafletSubdomains: 'abc',
+  fallbackNative: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   osmLeaflet: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   osmNative: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-  attribution: '© OpenStreetMap · OpenFreeMap · MapLibre',
+  attribution: '© OpenStreetMap',
   maxZoom: 19,
   minZoom: 3,
   tileHeaders: {

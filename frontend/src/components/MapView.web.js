@@ -12,7 +12,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Colors } from '../constants/brand';
-import { GENDA_RASTER_STYLE, MAP_BRAND } from '../constants/mapLibre';
+import { GENDA_RASTER_STYLE, GENDA_RASTER_STYLE_OSM, MAP_BRAND } from '../constants/mapLibre';
 import { useLanguage } from '../context/LanguageContext';
 import { watchPhoneGps } from '../utils/gps';
 
@@ -25,7 +25,7 @@ function scrubApiKeyOverlays(root) {
   if (typeof document === 'undefined') return;
   const scope = root || document;
   const re =
-    /api\s*key\s*required|api\s*key\s*not\s*found|google\s+maps|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website|get\s+an\s+api\s+key/i;
+    /api\s*key\s*required|api\s*key\s*not\s*found|carto\.com\/basemaps|google\s+maps|for\s+development\s+purposes\s+only|do\s+you\s+own\s+this\s+website|get\s+an\s+api\s+key/i;
   try {
     scope.querySelectorAll?.('div, span, p, a, iframe, .gm-err-container, .gm-style').forEach((el) => {
       const t = String(el.textContent || '');
@@ -316,17 +316,15 @@ const MapView = forwardRef(function MapView(
         }
       });
       map.on('error', (e) => {
-        // Raster tiles failing — keep map usable; do not spam console
+        // Raster tiles failing — switch to OSM.org (never CARTO)
         if (cancelled) return;
-        if (!booted) {
-          try {
-            map.setStyle(GENDA_RASTER_STYLE);
-          } catch {
-            if (!cancelled) setError('Map failed to load');
+        try {
+          const src = String(e?.error?.url || e?.error?.message || '');
+          if (/carto|api.?key/i.test(src) || !booted) {
+            map.setStyle(GENDA_RASTER_STYLE_OSM);
           }
-        }
-        if (typeof console !== 'undefined' && console.debug) {
-          console.debug('[map]', e?.error?.message || e?.message || 'map error');
+        } catch {
+          if (!cancelled) setError('Map failed to load');
         }
       });
       map.on('click', (e) => {

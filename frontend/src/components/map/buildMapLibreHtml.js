@@ -1,6 +1,7 @@
 import {
   GENDA_PAINT_OVERRIDES,
   GENDA_RASTER_STYLE,
+  GENDA_RASTER_STYLE_OSM,
   GENDA_STYLE_URL,
   MAP_BRAND,
   MAPLIBRE_CDN,
@@ -22,6 +23,7 @@ export function buildMapLibreHtml(initialRegion) {
   const zoom = regionToZoom(initialRegion);
   const styleUrl = GENDA_STYLE_URL;
   const rasterStyle = GENDA_RASTER_STYLE;
+  const rasterFallback = GENDA_RASTER_STYLE_OSM;
   const overrides = GENDA_PAINT_OVERRIDES;
   const badge = MAP_BRAND.badge;
 
@@ -88,8 +90,9 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
 
   var styleUrl=${JSON.stringify(styleUrl)};
   var rasterStyle=${JSON.stringify(rasterStyle)};
+  var rasterFallback=${JSON.stringify(rasterFallback)};
   var overrides=${JSON.stringify(overrides)};
-  // Raster-first — avoids MapLibre vector "Expected number, found null"
+  // Raster OSM only — never CARTO (watermarks API KEY REQUIRED)
   var map=new maplibregl.Map({
     container:'map',
     style:rasterStyle,
@@ -194,11 +197,9 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
   });
 
   map.on('error',function(e){
-    var msg=(e&&e.error&&e.error.message)||'';
-    if(/Failed to fetch|AJAXError|style/i.test(String(msg))||!ready){
-      try{
-        map.setStyle(rasterStyle);
-      }catch(err){}
+    var msg=(e&&e.error&&(e.error.message||e.error.url))||'';
+    if(/carto|api.?key|Failed to fetch|AJAXError|style/i.test(String(msg))||!ready){
+      try{ map.setStyle(rasterFallback); }catch(err){}
     }
   });
 
