@@ -53,7 +53,6 @@ cd frontend
 npm install
 npx expo start --web -c
 ```
-
 Or press `w` after `npx expo start`.
 
 ---
@@ -66,7 +65,7 @@ Or press `w` after `npx expo start`.
 4. Set `PUBLIC_URL=https://genda.zadokds.com` and CORS for that origin  
 5. Tester QR: open **http://localhost:8081/qr.html** (or `deploy/genda-test-qr.html`)  
    - **Local web** / **Expo Go**: use your PC LAN IP (same Wi‑Fi)  
-   - **Live site**: https://genda.zadokds.com  
+   - **Live site**: https://genda.zadokds.com 
    For phone + local API, set `EXPO_PUBLIC_API_URL=http://YOUR_LAN_IP:4000` then restart Expo with `-c`.
 
 Production app env:
@@ -74,16 +73,3 @@ Production app env:
 ```
 EXPO_PUBLIC_API_URL=https://genda.zadokds.com
 EXPO_PUBLIC_SOCKET_URL=https://genda.zadokds.com
-```
-
----
-
-## Demo logins
-
-Password: `password123`
-
-| Role | Phone |
-|------|-------|
-| Passenger | 250780000003 |
-| Rider | 250780000004 |
-| Admin | 250780000001 |
