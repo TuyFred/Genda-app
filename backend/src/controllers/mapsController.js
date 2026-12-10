@@ -93,7 +93,7 @@ async function status(req, res) {
     osm_ok: !!probe.ok,
     google_status: 'disabled',
     message:
-      'GENDA map: MapLibre + OpenStreetMap tiles (no API key), OSRM routes, Photon+Nominatim search, device GPS, Socket.IO tracking.',
+      'GENDA MapLibre: Kigali map, passenger GPS, nearby riders, pickup/drop markers, OSRM routes, live rider tracking — OpenStreetMap tiles, no API key.',
   });
 }
 

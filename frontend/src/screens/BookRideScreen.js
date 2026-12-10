@@ -26,7 +26,7 @@ import { getSocket } from '../services/socket';
 import NearbyRiderCard from '../components/NearbyRiderCard';
 import RiderPreviewPanel from '../components/RiderPreviewPanel';
 import { Colors } from '../constants/brand';
-import { RWANDA_OVERVIEW, STREET_DELTA } from '../constants/theme';
+import { KIGALI_CENTER, STREET_DELTA } from '../constants/theme';
 import { useWebLayout } from '../hooks/useWebLayout';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -844,7 +844,7 @@ export default function BookRideScreen({ navigation, route }) {
     ? { ...pickup, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }
     : drop
       ? { ...drop, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }
-      : RWANDA_OVERVIEW;
+      : KIGALI_CENTER;
 
   const searching = suggestions.length > 0;
   // Keep sheet compact so the map stays clearly visible (mockup-style)

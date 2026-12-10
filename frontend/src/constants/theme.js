@@ -106,6 +106,7 @@ export const SOCKET_URL =
   LIVE_SOCKET;
 
 /** Country-wide view until phone GPS arrives — not a fake user pin. */
+/** Country-wide overview (admin / wide search). Prefer KIGALI_CENTER for booking maps. */
 export const RWANDA_OVERVIEW = {
   latitude: -1.94,
   longitude: 29.87,
@@ -116,10 +117,10 @@ export const RWANDA_OVERVIEW = {
 /** Close street view after the user allows live GPS (road + street names). */
 export const STREET_DELTA = 0.004;
 
-/** @deprecated Do not use as a stand-in for the user's live GPS. */
+/** Default MapLibre camera: Kigali (until passenger GPS is available). */
 export const KIGALI_CENTER = {
   latitude: -1.9441,
   longitude: 30.0619,
-  latitudeDelta: 0.05,
-  longitudeDelta: 0.05,
+  latitudeDelta: 0.08,
+  longitudeDelta: 0.08,
 };

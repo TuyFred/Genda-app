@@ -17,7 +17,7 @@ import { getPhoneGps, watchPhoneGps, coordFromMapEvent, regionFromCoords } from 
 import { minutesFromSeconds } from '../utils/eta';
 import { riderApi } from '../services/api';
 import { getSocket } from '../services/socket';
-import { RWANDA_OVERVIEW, STREET_DELTA, MapColors } from '../constants/theme';
+import { KIGALI_CENTER, STREET_DELTA, MapColors } from '../constants/theme';
 import { useWebLayout } from '../hooks/useWebLayout';
 import AppHeader from '../components/AppHeader';
 import { Colors } from '../constants/brand';
@@ -221,7 +221,7 @@ export default function HomeMapScreen({ navigation }) {
         initialRegion={
           location
             ? { ...location, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }
-            : RWANDA_OVERVIEW
+            : KIGALI_CENTER
         }
         onPress={onMapPress}
         onLongPress={onMapPress}

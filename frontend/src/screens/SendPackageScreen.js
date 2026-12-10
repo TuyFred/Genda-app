@@ -23,7 +23,7 @@ import PoiLayer from '../components/PoiLayer';
 import PlaceDetailsCard from '../components/PlaceDetailsCard';
 import useNearbyPlaces from '../hooks/useNearbyPlaces';
 import { Colors } from '../constants/brand';
-import { RWANDA_OVERVIEW, STREET_DELTA } from '../constants/theme';
+import { KIGALI_CENTER, STREET_DELTA } from '../constants/theme';
 import { useWebLayout } from '../hooks/useWebLayout';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
@@ -273,7 +273,7 @@ export default function SendPackageScreen({ navigation }) {
     : Math.max(previewRider ? 400 : 320, Math.round(winH * (previewRider ? 0.52 : 0.42)));
   const mapRegion = pickup
     ? { ...pickup, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }
-    : RWANDA_OVERVIEW;
+    : KIGALI_CENTER;
 
   return (
     <View style={[styles.root, isDesktop && styles.rootDesktop]}>

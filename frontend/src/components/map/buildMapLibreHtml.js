@@ -3,13 +3,14 @@ import {
   GENDA_RASTER_STYLE,
   GENDA_RASTER_STYLE_OSM,
   GENDA_STYLE_URL,
+  KIGALI_MAP,
   MAP_BRAND,
   MAPLIBRE_CDN,
 } from '../../constants/mapLibre';
 
 function regionToZoom(region) {
-  if (!region) return 8;
-  const latDelta = Number(region.latitudeDelta) || 0.05;
+  if (!region) return KIGALI_MAP.zoom;
+  const latDelta = Number(region.latitudeDelta) || 0.08;
   return Math.max(7, Math.min(19, Math.round(Math.log2(360 / latDelta))));
 }
 
@@ -18,8 +19,8 @@ function regionToZoom(region) {
  * Same GendaMap bridge as before: setView, fit, syncMarkers, syncPolys, setUser, resize.
  */
 export function buildMapLibreHtml(initialRegion) {
-  const lat = Number(initialRegion?.latitude ?? -1.94);
-  const lng = Number(initialRegion?.longitude ?? 29.87);
+  const lat = Number(initialRegion?.latitude ?? KIGALI_MAP.latitude);
+  const lng = Number(initialRegion?.longitude ?? KIGALI_MAP.longitude);
   const zoom = regionToZoom(initialRegion);
   const styleUrl = GENDA_STYLE_URL;
   const rasterStyle = GENDA_RASTER_STYLE;

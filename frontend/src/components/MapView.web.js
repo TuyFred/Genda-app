@@ -12,13 +12,18 @@ import { View, Text, StyleSheet } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Colors } from '../constants/brand';
-import { GENDA_RASTER_STYLE, GENDA_RASTER_STYLE_OSM, MAP_BRAND } from '../constants/mapLibre';
+import {
+  GENDA_RASTER_STYLE,
+  GENDA_RASTER_STYLE_OSM,
+  KIGALI_MAP,
+  MAP_BRAND,
+} from '../constants/mapLibre';
 import { useLanguage } from '../context/LanguageContext';
 import { watchPhoneGps } from '../utils/gps';
 
 /**
- * Web map: MapLibre GL + OpenStreetMap raster (CARTO Voyager).
- * Never loads Google Maps — no key prompts on the map.
+ * GENDA web map — MapLibre GL + OpenStreetMap.
+ * Kigali map, passenger GPS, rider pins, pickup/drop, routes, live tracking.
  */
 
 function scrubApiKeyOverlays(root) {
@@ -49,13 +54,15 @@ function scrubApiKeyOverlays(root) {
 const MapCtx = createContext(null);
 
 function regionToCenter(region) {
-  if (!region) return { lat: -1.94, lng: 29.87, zoom: 8 };
+  if (!region) {
+    return { lat: KIGALI_MAP.latitude, lng: KIGALI_MAP.longitude, zoom: KIGALI_MAP.zoom };
+  }
   const lat = Number(region.latitude);
   const lng = Number(region.longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    return { lat: -1.94, lng: 29.87, zoom: 8 };
+    return { lat: KIGALI_MAP.latitude, lng: KIGALI_MAP.longitude, zoom: KIGALI_MAP.zoom };
   }
-  const latDelta = Number(region.latitudeDelta) || 0.05;
+  const latDelta = Number(region.latitudeDelta) || 0.08;
   const zoom = Math.max(7, Math.min(19, Math.round(Math.log2(360 / latDelta))));
   return { lat, lng, zoom };
 }

@@ -1,23 +1,35 @@
 import { Colors } from './brand';
 
 /**
- * GENDA map stack (no API keys):
- * - Display: MapLibre GL
- * - Raster tiles: OpenStreetMap (osmfr + osm.org) — free, no key
- * - GPS: Expo Location
- * - Live tracking: Socket.IO
- * - Routes: OSRM (backend)
- * - Addresses: Nominatim (backend)
+ * GENDA motorcycle ride maps — MapLibre GL (open-source) + OpenStreetMap.
  *
- * Do NOT use basemaps.cartocdn.com — CARTO now watermarks "API KEY REQUIRED".
+ * MapLibre powers:
+ * 1. Interactive map of Kigali / Rwanda
+ * 2. Passenger live GPS (Expo Location → blue user marker)
+ * 3. Nearby motorcycle riders (green / amber markers)
+ * 4. Pickup (A) and destination (B) markers
+ * 5. Road routes passenger → destination (OSRM polyline)
+ * 6. Live rider tracking during a trip (Socket.IO → marker moves)
+ * 7. Accepted-ride markers on track / rider screens
+ *
+ * No Google Maps. No CARTO. No API key for tiles.
  */
+
+/** Kigali city center — default camera when GPS is not ready yet */
+export const KIGALI_MAP = {
+  latitude: -1.9441,
+  longitude: 30.0619,
+  latitudeDelta: 0.08,
+  longitudeDelta: 0.08,
+  zoom: 12,
+};
 
 export const MAPLIBRE_CDN = {
   css: 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css',
   js: 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js',
 };
 
-/** Free vector styles — OpenFreeMap (kept for optional use; raster is default) */
+/** Optional vector styles (OpenFreeMap). Raster OSM is the runtime default. */
 export const OPENFREEMAP_STYLES = {
   liberty: 'https://tiles.openfreemap.org/styles/liberty',
   positron: 'https://tiles.openfreemap.org/styles/positron',
@@ -27,8 +39,8 @@ export const OPENFREEMAP_STYLES = {
 export const GENDA_STYLE_URL = OPENFREEMAP_STYLES.positron;
 
 /**
- * Raster OpenStreetMap only — no CARTO, no Google, no API key.
- * Primary: OSM France. Fallback source: OSM.org (switched on tile error).
+ * Raster OpenStreetMap only — free tiles, no API key.
+ * Primary: OSM France. Fallback: OSM.org.
  */
 export const GENDA_RASTER_STYLE = {
   version: 8,
@@ -47,20 +59,15 @@ export const GENDA_RASTER_STYLE = {
     },
     osm: {
       type: 'raster',
-      tiles: [
-        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      ],
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
       tileSize: 256,
       attribution: '© OpenStreetMap',
       maxzoom: 19,
     },
   },
-  layers: [
-    { id: 'osmfr', type: 'raster', source: 'osmfr', minzoom: 0, maxzoom: 22 },
-  ],
+  layers: [{ id: 'osmfr', type: 'raster', source: 'osmfr', minzoom: 0, maxzoom: 22 }],
 };
 
-/** Style that uses only OSM.org (second choice if osmfr fails). */
 export const GENDA_RASTER_STYLE_OSM = {
   version: 8,
   name: 'GENDA OpenStreetMap.org',
@@ -89,5 +96,6 @@ export const MAP_BRAND = {
   drop: Colors.cta,
   rider: '#EAB308',
   user: Colors.primary,
-  badge: '© OpenStreetMap',
+  badge: 'MapLibre · © OpenStreetMap',
+  engine: 'maplibre-gl',
 };
