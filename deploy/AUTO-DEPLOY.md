@@ -1,41 +1,79 @@
-# Auto-deploy GENDA → cPanel + GitHub
+# Auto-deploy GENDA → cPanel (GitHub push)
 
-## A) GitHub → cPanel web (recommended)
+When you push to **GitHub `master`**, GitHub Actions builds the flat app and deploys over **SSH** to:
 
-1. Push this repo to GitHub (`TuyFred/Genda-app`).
-2. In GitHub → **Settings → Secrets and variables → Actions**, add:
+- Host: `s2.bazasoft.com`
+- User: `fbretcba`
+- App: `/home/fbretcba/Genda-app`
+- Live: https://api.gnitafrica.com
 
-| Secret | Example |
-|--------|---------|
-| `CPANEL_FTP_HOST` | `ftp.gnitafrica.com` |
-| `CPANEL_FTP_USER` | your cPanel FTP user |
-| `CPANEL_FTP_PASSWORD` | FTP password |
-| `CPANEL_FTP_REMOTE_DIR` | `/public_html/` or `/home/USER/Genda-app/public/` |
+## One-time setup (your Windows PC)
 
-3. Every push to `master` that changes `frontend/` runs  
-   `.github/workflows/deploy-cpanel.yml` → builds Expo web → uploads via FTP.
+### 1) cPanel must accept the deploy key
 
-4. Manual run: GitHub → **Actions → Deploy web to cPanel → Run workflow**.
+Your PC already has:
 
-## B) cPanel Git (API / backend)
+| Key | Fingerprint | Role |
+|-----|-------------|------|
+| `~/.ssh/id_ed25519` | `SHA256:Vrbvpnd…` | GitHub account SSH (clone/push) |
+| `~/.ssh/genda_github_actions` | Actions deploy | GitHub Actions → cPanel |
+| `~/.ssh/cpanel_ed25519` | cPanel login | Manual SSH from Windows |
 
-In cPanel → **Git Version Control**:
-
-1. Clone `https://github.com/TuyFred/Genda-app.git`
-2. Deploy path = your Node app folder (e.g. `genda-api`)
-3. After pull, in **Setup Node.js App** → **Run NPM Install** → **Restart**
-
-Or use a deploy hook script that runs `git pull && npm install && touch tmp/restart.txt`.
-
-## C) Live API URL
-
-App builds use `https://api.gnitafrica.com` (see `frontend/eas.json` and `hosts.js`).
-
-## D) Phone testing (Expo Go)
+On cPanel (SSH or Terminal), make sure the **Actions public key** is authorized:
 
 ```bash
-cd frontend
-npx expo start --tunnel
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+# paste contents of genda_github_actions.pub into authorized_keys if missing
+nano ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
 ```
 
-Scan the QR with **Expo Go** on Android.
+Test from Windows:
+
+```powershell
+ssh -i $env:USERPROFILE\.ssh\genda_github_actions fbretcba@s2.bazasoft.com "pwd; ls Genda-app | head"
+```
+
+### 2) Put secrets on GitHub
+
+```powershell
+cd c:\Users\USER\kigalimoto_app
+powershell -ExecutionPolicy Bypass -File deploy\setup-github-cpanel-secrets.ps1
+```
+
+This sets:
+
+- `CPANEL_SSH_HOST` = `s2.bazasoft.com`
+- `CPANEL_SSH_USER` = `fbretcba`
+- `CPANEL_SSH_KEY` = private key
+- `CPANEL_APP_PATH` = `/home/fbretcba/Genda-app`
+
+Or add them manually: GitHub → **TuyFred/Genda-app** → **Settings** → **Secrets and variables** → **Actions**.
+
+### 3) Keep `.env` on the server only
+
+Deploy **never** overwrites `Genda-app/.env` (database passwords stay on cPanel).
+
+## After setup — normal workflow
+
+1. Commit + push to `master` on GitHub  
+2. Actions runs **Auto-deploy to cPanel (SSH)**  
+3. Opens https://api.gnitafrica.com/health → new version  
+
+Manual run: **Actions** → **Auto-deploy to cPanel (SSH)** → **Run workflow**.
+
+## What the pipeline does
+
+1. `expo export` web build  
+2. Builds flat pack (`src/`, `public/genda-app.js`, `package.json`)  
+3. `rsync` to `/home/fbretcba/Genda-app` (keeps `.env`, `uploads`, `node_modules` rebuild)  
+4. `npm install --omit=dev` + `touch tmp/restart.txt`  
+
+## Your GitHub SSH key note
+
+`SHA256:VrbvpndVp8K6ar9jHs+pjWl//HjtoS1E55mEyXefdio` is your **GitHub login key** (push/pull the repo).  
+Auto-deploy to cPanel uses the separate **`genda_github_actions`** key (or `cpanel_ed25519`) as a GitHub Actions secret — that key must be in cPanel `authorized_keys`.
+
+## Fallback: FTP web-only
+
+Older workflow: `.github/workflows/deploy-cpanel.yml` (FTP secrets). Prefer SSH workflow above for full API + web.

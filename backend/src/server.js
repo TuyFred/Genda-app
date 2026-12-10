@@ -16,7 +16,7 @@ const { privacyHtml, termsHtml } = require('./legalPages');
 const { seedIfEmpty } = require('./config/seed');
 const { isConfigured: brevoReady } = require('./services/emailService');
 
-const API_VERSION = '1.5.28';
+const API_VERSION = '1.5.29';
 const appRoot = path.join(__dirname, '..');
 const publicRoot = path.join(appRoot, 'public');
 const webCandidates = [
@@ -213,6 +213,81 @@ app.use(
 );
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+/**
+ * GPS heartbeat — respond 200 FIRST, persist in background.
+ * Must stay ahead of /api/riders routes so cPanel never returns 500 for GPS pings.
+ */
+app.post('/api/riders/location', (req, res) => {
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  const okCoords =
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180;
+
+  res.status(200).json({
+    success: true,
+    message: 'OK',
+    data: {
+      updated: okCoords,
+      soft: true,
+      api: API_VERSION,
+      hotfix: 'location-early-1.5.29',
+    },
+  });
+
+  if (!okCoords) return;
+
+  setImmediate(() => {
+    (async () => {
+      try {
+        const header = req.headers.authorization || '';
+        const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+        if (!token) return;
+        const { verifyToken } = require('./utils/helpers');
+        let user;
+        try {
+          user = verifyToken(token);
+        } catch {
+          return;
+        }
+        if (!user?.id || (user.role && user.role !== 'rider')) return;
+        const [rider] = await query('SELECT id, is_online FROM riders WHERE user_id = ? LIMIT 1', [
+          user.id,
+        ]);
+        if (!rider?.id) return;
+        await query(
+          `UPDATE riders
+           SET current_lat = ?, current_lng = ?, last_location_at = NOW()
+           WHERE id = ?`,
+          [lat, lng, rider.id]
+        ).catch(() => {});
+        try {
+          const socketIo = app.get('io');
+          if (socketIo) {
+            const online = Number(rider.is_online) === 1;
+            const payload = {
+              rider_id: rider.id,
+              lat,
+              lng,
+              is_online: online,
+              at: new Date().toISOString(),
+            };
+            if (online) socketIo.to('map:nearby').emit('rider:location', payload);
+            socketIo.to('staff').emit('rider:location', payload);
+          }
+        } catch {
+          /* ignore emit */
+        }
+      } catch (err) {
+        console.warn('[GENDA] location bg', err?.message || err);
+      }
+    })();
+  });
+});
+
 app.use('/uploads', express.static(uploadRoot));
 app.use('/brand', express.static(path.join(__dirname, '../public/brand')));
 

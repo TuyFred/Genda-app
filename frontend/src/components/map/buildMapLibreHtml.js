@@ -83,13 +83,16 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
   var styleUrl=${JSON.stringify(styleUrl)};
   var rasterStyle=${JSON.stringify(rasterStyle)};
   var overrides=${JSON.stringify(overrides)};
+  // Raster-first — avoids MapLibre vector "Expected number, found null"
   var map=new maplibregl.Map({
     container:'map',
-    style:styleUrl,
+    style:rasterStyle,
     center:[${lng},${lat}],
     zoom:${zoom},
     attributionControl:false,
-    hash:false
+    hash:false,
+    maxPitch:0,
+    pitchWithRotate:false
   });
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
 
@@ -102,16 +105,7 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
   }
 
   function applyGendaBlue(){
-    try{
-      var layers=map.getStyle().layers||[];
-      layers.forEach(function(layer){
-        var id=String(layer.id||'').toLowerCase();
-        overrides.forEach(function(rule){
-          if(id.indexOf(String(rule.idIncludes).toLowerCase())===-1) return;
-          try{ map.setPaintProperty(layer.id, rule.prop, rule.value); }catch(e){}
-        });
-      });
-    }catch(e){}
+    /* raster basemap — no vector paint overrides */
   }
 
   function ensureRouteLayer(){

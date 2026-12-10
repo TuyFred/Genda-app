@@ -12,12 +12,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Colors } from '../constants/brand';
-import {
-  GENDA_PAINT_OVERRIDES,
-  GENDA_RASTER_STYLE,
-  GENDA_STYLE_URL,
-  MAP_BRAND,
-} from '../constants/mapLibre';
+import { GENDA_RASTER_STYLE, MAP_BRAND } from '../constants/mapLibre';
 import { useLanguage } from '../context/LanguageContext';
 import { watchPhoneGps } from '../utils/gps';
 
@@ -38,25 +33,6 @@ function regionToCenter(region) {
   const latDelta = Number(region.latitudeDelta) || 0.05;
   const zoom = Math.max(7, Math.min(19, Math.round(Math.log2(360 / latDelta))));
   return { lat, lng, zoom };
-}
-
-function applyGendaBlue(map) {
-  try {
-    const layers = map.getStyle()?.layers || [];
-    layers.forEach((layer) => {
-      const id = String(layer.id || '').toLowerCase();
-      GENDA_PAINT_OVERRIDES.forEach((rule) => {
-        if (!id.includes(String(rule.idIncludes).toLowerCase())) return;
-        try {
-          map.setPaintProperty(layer.id, rule.prop, rule.value);
-        } catch {
-          /* layer may not support paint prop */
-        }
-      });
-    });
-  } catch {
-    /* ignore */
-  }
 }
 
 function ensureRouteLayer(map) {
@@ -85,8 +61,8 @@ function ensureRouteLayer(map) {
       type: 'line',
       source: 'genda-routes',
       paint: {
-        'line-color': ['coalesce', ['get', 'color'], '#3B7DD8'],
-        'line-width': ['coalesce', ['get', 'width'], 5],
+        'line-color': '#3B7DD8',
+        'line-width': 5,
         'line-opacity': 0.95,
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -262,12 +238,17 @@ const MapView = forwardRef(function MapView(
 
     let map;
     try {
+      // Raster-only basemap — OpenFreeMap vector styles throw
+      // "Expected value to be of type number, but found null" in MapLibre workers.
       map = new maplibregl.Map({
         container: el,
-        style: GENDA_STYLE_URL,
+        style: GENDA_RASTER_STYLE,
         center: [start.lng, start.lat],
         zoom: start.zoom,
         attributionControl: false,
+        // Avoid DEM / 3D path that surfaces null elevation values
+        maxPitch: 0,
+        pitchWithRotate: false,
       });
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
       mapRef.current = map;
@@ -277,36 +258,6 @@ const MapView = forwardRef(function MapView(
         try {
           if (typeof map.setTerrain === 'function') map.setTerrain(null);
         } catch {
-          /* OpenFreeMap terrain DEM nulls */
-        }
-        try {
-          const style = map.getStyle?.();
-          const sources = style?.sources || {};
-          Object.keys(sources).forEach((id) => {
-            const src = sources[id];
-            if (src?.type === 'raster-dem' || /terrain|dem|hillshade/i.test(id)) {
-              try {
-                if (map.getLayer?.(id)) map.removeLayer(id);
-              } catch {
-                /* ignore */
-              }
-              try {
-                if (map.getSource?.(id)) map.removeSource(id);
-              } catch {
-                /* ignore */
-              }
-            }
-          });
-          (style?.layers || []).forEach((layer) => {
-            if (layer?.type === 'hillshade' || /hillshade|terrain/i.test(String(layer?.id || ''))) {
-              try {
-                map.removeLayer(layer.id);
-              } catch {
-                /* ignore */
-              }
-            }
-          });
-        } catch {
           /* ignore */
         }
       };
@@ -314,7 +265,6 @@ const MapView = forwardRef(function MapView(
         if (cancelled) return;
         booted = true;
         disarmTerrain();
-        applyGendaBlue(map);
         ensureRouteLayer(map);
         setMapInstance(map);
         setReady(true);
@@ -323,10 +273,8 @@ const MapView = forwardRef(function MapView(
       map.on('load', onLoad);
       map.on('style.load', () => {
         disarmTerrain();
-        applyGendaBlue(map);
         ensureRouteLayer(map);
       });
-      // Suppress OSM sprite icon gaps (gate, office, atm, …) with 1×1 placeholders.
       map.on('styleimagemissing', (e) => {
         try {
           const id = e?.id;
@@ -336,12 +284,18 @@ const MapView = forwardRef(function MapView(
           /* ignore */
         }
       });
-      map.on('error', () => {
-        if (cancelled || booted) return;
-        try {
-          map.setStyle(GENDA_RASTER_STYLE);
-        } catch {
-          if (!cancelled) setError('Map failed to load');
+      map.on('error', (e) => {
+        // Raster tiles failing — keep map usable; do not spam console
+        if (cancelled) return;
+        if (!booted) {
+          try {
+            map.setStyle(GENDA_RASTER_STYLE);
+          } catch {
+            if (!cancelled) setError('Map failed to load');
+          }
+        }
+        if (typeof console !== 'undefined' && console.debug) {
+          console.debug('[map]', e?.error?.message || e?.message || 'map error');
         }
       });
       map.on('click', (e) => {

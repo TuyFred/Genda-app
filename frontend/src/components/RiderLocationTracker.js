@@ -158,13 +158,14 @@ export default function RiderLocationTracker() {
     };
 
     const lastPushAt = { t: 0 };
+    const httpFailUntil = { t: 0 };
     const pushLocation = async (coords) => {
       const riderId = riderIdRef.current;
       if (!riderId || !coords) return;
       lastCoordsRef.current = coords;
       const now = Date.now();
-      // Cap HTTP/socket GPS writes (was every ~2.5s) — still live for trip track
-      const minGap = rideIdRef.current ? 3000 : 5000;
+      // Cap HTTP/socket GPS writes — still live for trip track
+      const minGap = rideIdRef.current ? 4000 : 7000;
       if (now - lastPushAt.t < minGap) return;
       lastPushAt.t = now;
       const lat = Number(coords.latitude);
@@ -185,21 +186,25 @@ export default function RiderLocationTracker() {
         ...(heading != null ? { heading } : {}),
       };
       if (rideIdRef.current) payload.ride_id = rideIdRef.current;
-      try {
-        await riderApi.updateLocation(payload);
-      } catch {
-        /* ignore brief network errors */
-      }
+
+      // Prefer socket when HTTP location recently failed (avoids console 500 spam)
       const sock = getSocket();
       if (sock.connected) {
         sock.emit('rider:location', {
           rider_id: riderId,
-          lat: coords.latitude,
-          lng: coords.longitude,
+          lat,
+          lng,
           ride_id: rideIdRef.current || undefined,
           is_online: onlineRef.current,
           recorded_at: new Date().toISOString(),
         });
+      }
+
+      if (now < httpFailUntil.t) return;
+      try {
+        await riderApi.updateLocation(payload);
+      } catch {
+        httpFailUntil.t = Date.now() + 45000;
       }
     };
 

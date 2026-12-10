@@ -24,8 +24,9 @@ export const OPENFREEMAP_STYLES = {
 };
 
 /**
- * Positron = flat streets/labels, no terrain/DEM (avoids MapLibre "Expected number, found null").
- * Liberty is a secondary option; Bright's terrain source is avoided.
+ * Prefer raster in MapView.web — OpenFreeMap vector styles still emit
+ * MapLibre worker "Expected number, found null" on some tiles/filters.
+ * Liberty/positron kept for native WebView HTML builder fallback.
  */
 export const GENDA_STYLE_URL = OPENFREEMAP_STYLES.positron;
 

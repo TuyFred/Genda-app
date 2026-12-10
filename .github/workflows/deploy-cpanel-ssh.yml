@@ -1,0 +1,98 @@
+name: Auto-deploy to cPanel (SSH)
+
+# Push to master/main → build flat Genda-app pack → rsync over SSH → npm install → restart
+#
+# Required GitHub Secrets (Settings → Secrets and variables → Actions):
+#   CPANEL_SSH_HOST     = s2.bazasoft.com
+#   CPANEL_SSH_USER     = fbretcba
+#   CPANEL_SSH_KEY      = private key that can SSH to cPanel (genda_github_actions)
+#   CPANEL_APP_PATH     = /home/fbretcba/Genda-app
+#
+# Optional:
+#   CPANEL_SSH_PORT     = 22
+
+on:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: cpanel-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build flat Genda-app pack
+        env:
+          EXPO_PUBLIC_API_URL: https://api.gnitafrica.com
+          EXPO_PUBLIC_SOCKET_URL: https://api.gnitafrica.com
+          GENDA_API_VERSION: '1.5.29'
+        run: |
+          chmod +x deploy/scripts/build-flat-pack.sh
+          deploy/scripts/build-flat-pack.sh deploy/flat-pack
+
+      - name: Prepare SSH
+        env:
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT }}
+        run: |
+          if [ -z "$SSH_KEY" ] || [ -z "$SSH_HOST" ]; then
+            echo "Missing CPANEL_SSH_KEY or CPANEL_SSH_HOST secrets"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/cpanel_key
+          chmod 600 ~/.ssh/cpanel_key
+          PORT="${SSH_PORT:-22}"
+          ssh-keyscan -p "$PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          echo "PORT=$PORT" >> "$GITHUB_ENV"
+
+      - name: Rsync to cPanel (keep .env)
+        env:
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          APP_PATH: ${{ secrets.CPANEL_APP_PATH }}
+        run: |
+          USERNAME="${SSH_USER:?}"
+          HOST="${SSH_HOST:?}"
+          REMOTE="${APP_PATH:-/home/${USERNAME}/Genda-app}"
+          rsync -az --delete \
+            --exclude '.env' \
+            --exclude '.env.*' \
+            --exclude 'node_modules/' \
+            --exclude 'uploads/' \
+            --exclude 'tmp/' \
+            --exclude '.git/' \
+            -e "ssh -i ~/.ssh/cpanel_key -p ${PORT:-22} -o StrictHostKeyChecking=yes -o BatchMode=yes" \
+            deploy/flat-pack/ \
+            "${USERNAME}@${HOST}:${REMOTE}/"
+
+      - name: NPM install + restart Node
+        env:
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          APP_PATH: ${{ secrets.CPANEL_APP_PATH }}
+        run: |
+          USERNAME="${SSH_USER:?}"
+          HOST="${SSH_HOST:?}"
+          REMOTE="${APP_PATH:-/home/${USERNAME}/Genda-app}"
+          ssh -i ~/.ssh/cpanel_key -p "${PORT:-22}" -o BatchMode=yes \
+            "${USERNAME}@${HOST}" \
+            "bash '${REMOTE}/cpanel-remote-deploy.sh' '${REMOTE}' || (cd '${REMOTE}' && npm install --omit=dev --no-audit --no-fund; mkdir -p tmp; touch tmp/restart.txt)"
+
+      - name: Health check
+        run: |
+          sleep 8
+          curl -fsS "https://api.gnitafrica.com/health" | tee /tmp/health.json
+          grep -q '"success":true' /tmp/health.json
