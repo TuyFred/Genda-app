@@ -36,7 +36,7 @@ import { haversineKm } from '../utils/fare';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWebLayout } from '../hooks/useWebLayout';
 import { FontAwesome5 } from '@expo/vector-icons';
-import { localizedError } from '../utils/errors';
+import { getApiError, localizedError } from '../utils/errors';
 import { confirmAction } from '../utils/confirm';
 const ARRIVE_METERS = 120;
 
@@ -191,7 +191,11 @@ export default function TrackRideScreen({ route, navigation }) {
   const load = async () => {
     try {
       const { data } = await rideApi.get(rideId);
-      const r = data.data.ride;
+      const r = data?.data?.ride;
+      if (!r) {
+        Alert.alert(t('error'), t('errRideGone') || t('somethingWentWrong'));
+        return;
+      }
       setRide(r);
       rideRef.current = r;
       if (r.rider_name) lastOfferedRiderName.current = r.rider_name;
@@ -250,7 +254,7 @@ export default function TrackRideScreen({ route, navigation }) {
         }
       }
     } catch (err) {
-      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+      Alert.alert(t('error'), getApiError(err, t));
     }
   };
 
@@ -614,7 +618,7 @@ export default function TrackRideScreen({ route, navigation }) {
       setChoosingAnother(false);
       await load();
     } catch (err) {
-      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+      Alert.alert(t('error'), getApiError(err, t));
     } finally {
       setOffering(false);
     }
@@ -636,7 +640,7 @@ export default function TrackRideScreen({ route, navigation }) {
       await rideApi.sos(rideId, { lat, lng });
       Alert.alert(t('sos'), t('sosSent'));
     } catch (err) {
-      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+      Alert.alert(t('error'), getApiError(err, t));
     }
   };
 
@@ -776,7 +780,7 @@ export default function TrackRideScreen({ route, navigation }) {
       setRated(true);
       Alert.alert(t('success'), t('ratingSaved'));
     } catch (err) {
-      Alert.alert(t('error'), err?.response?.data?.message || err.message);
+      Alert.alert(t('error'), getApiError(err, t));
     }
   };
 

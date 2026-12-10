@@ -28,17 +28,23 @@ export default class ErrorBoundary extends React.Component {
       return this.props.fallback;
     }
 
+    const title = this.props.title || 'Something went wrong';
+    const body =
+      this.props.body ||
+      'GENDA hit an unexpected error. You can continue — your account is safe.';
+    const retry = this.props.retryLabel || 'Try again';
+
     return (
       <View style={styles.root}>
-        <Text style={styles.title}>Something went wrong</Text>
-        <Text style={styles.body}>
-          GENDA hit an unexpected error. You can continue — your account is safe.
-        </Text>
-        <ScrollView style={styles.detailBox} contentContainerStyle={{ padding: 12 }}>
-          <Text style={styles.detail}>{String(error?.message || error)}</Text>
-        </ScrollView>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.body}>{body}</Text>
+        {typeof __DEV__ !== 'undefined' && __DEV__ ? (
+          <ScrollView style={styles.detailBox} contentContainerStyle={{ padding: 12 }}>
+            <Text style={styles.detail}>{String(error?.message || error)}</Text>
+          </ScrollView>
+        ) : null}
         <TouchableOpacity style={styles.btn} onPress={this.reset} activeOpacity={0.9}>
-          <Text style={styles.btnText}>Try again</Text>
+          <Text style={styles.btnText}>{retry}</Text>
         </TouchableOpacity>
       </View>
     );

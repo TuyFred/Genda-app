@@ -12,7 +12,7 @@ if [[ "$OUT_ARG" = /* ]]; then
 else
   OUT="$ROOT/$OUT_ARG"
 fi
-VER="${GENDA_API_VERSION:-1.5.37}"
+VER="${GENDA_API_VERSION:-1.5.38}"
 STAMP="$(date +%Y%m%d-%H%M)"
 BUST="${VER}-${STAMP}"
 

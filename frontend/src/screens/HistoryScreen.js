@@ -203,6 +203,7 @@ export default function HistoryScreen({ navigation }) {
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [view, setView] = useState('trips');
+  const [loadError, setLoadError] = useState('');
 
   const load = async (nextPage = page) => {
     setRefreshing(true);
@@ -216,21 +217,23 @@ export default function HistoryScreen({ navigation }) {
         rideApi.mine(params),
         rideApi.stats().catch(() => ({ data: { data: {} } })),
       ]);
+      const list = rideData?.data?.rides || [];
       setRides(
-        (rideData.data.rides || []).slice().sort((a, b) => {
+        list.slice().sort((a, b) => {
           const ta = new Date(a.created_at || 0).getTime();
           const tb = new Date(b.created_at || 0).getTime();
           return tb - ta;
         })
       );
-      setPage(rideData.data.page || nextPage);
-      setPages(rideData.data.pages || 1);
-      setTotal(rideData.data.total || (rideData.data.rides || []).length);
-      setStats(statsData.data?.stats || null);
-      setPlaces(statsData.data?.places || []);
-      setPassengers(statsData.data?.passengers || []);
+      setPage(rideData?.data?.page || nextPage);
+      setPages(rideData?.data?.pages || 1);
+      setTotal(rideData?.data?.total || list.length);
+      setStats(statsData?.data?.stats || null);
+      setPlaces(statsData?.data?.places || []);
+      setPassengers(statsData?.data?.passengers || []);
+      setLoadError('');
     } catch {
-      setRides([]);
+      setLoadError(t('historyLoadFailed') || t('connectionFailed') || t('error'));
     } finally {
       setRefreshing(false);
     }
@@ -398,13 +401,20 @@ export default function HistoryScreen({ navigation }) {
   const empty = (
     <View style={styles.emptyBox}>
       <View style={styles.emptyIcon}>
-        <FontAwesome5 name="motorcycle" size={22} color={Colors.primary} solid />
+        <FontAwesome5
+          name={loadError ? 'exclamation-circle' : 'motorcycle'}
+          size={22}
+          color={loadError ? Colors.danger : Colors.primary}
+          solid
+        />
       </View>
-      <Text style={styles.emptyTitle}>{t('noRidesYet')}</Text>
+      <Text style={styles.emptyTitle}>{loadError ? t('error') : t('noRidesYet')}</Text>
       <Text style={styles.emptySub}>
-        {isRider
-          ? t('riderHistoryEmpty') || 'When you complete trips, they will show up here with earnings.'
-          : t('passengerHistoryEmpty') || 'Book a moto and your trips will appear here.'}
+        {loadError
+          ? loadError
+          : isRider
+            ? t('riderHistoryEmpty') || 'When you complete trips, they will show up here with earnings.'
+            : t('passengerHistoryEmpty') || 'Book a moto and your trips will appear here.'}
       </Text>
     </View>
   );

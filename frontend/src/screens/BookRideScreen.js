@@ -232,10 +232,12 @@ export default function BookRideScreen({ navigation, route }) {
       try {
         // Wide radius so On-duty motors stay visible across Kigali / nearby districts
         const { data } = await riderApi.nearby(pickup.latitude, pickup.longitude, null, 250);
-        const list = data.data?.riders || [];
+        const list = data?.data?.riders || [];
         setLiveRiders(list.length ? list : estimate?.nearby_riders || []);
-      } catch {
-        /* ignore */
+      } catch (err) {
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.warn('nearby refresh', err?.message || err);
+        }
       } finally {
         refreshBusy = false;
       }

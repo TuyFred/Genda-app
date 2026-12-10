@@ -14,6 +14,11 @@ try {
       if (typeof console !== 'undefined') {
         console.warn('[GENDA] uncaught', isFatal, error?.message || error);
       }
+      // In release builds, avoid force-closing — ErrorBoundary recovers the UI.
+      const isRelease =
+        (typeof __DEV__ !== 'undefined' && !__DEV__) ||
+        (typeof process !== 'undefined' && process.env?.NODE_ENV === 'production');
+      if (isRelease && isFatal) return;
       if (typeof prev === 'function') prev(error, isFatal);
     });
   }

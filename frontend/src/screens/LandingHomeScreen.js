@@ -192,7 +192,11 @@ export default function LandingHomeScreen({ navigation }) {
             </View>
           ) : null}
 
-          <ErrorBoundary fallback={null}>
+          <ErrorBoundary
+            fallback={
+              <View style={{ height: 8 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+            }
+          >
             <GendaBrandCube />
           </ErrorBoundary>
         </View>

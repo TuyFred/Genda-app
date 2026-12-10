@@ -9,7 +9,7 @@ $backend = Join-Path $root 'backend'
 $staging = Join-Path $root 'deploy\UPLOAD-INTO-Genda-app'
 $zipPath = Join-Path $root 'deploy\UPLOAD-INTO-Genda-app.zip'
 $dist = Join-Path $frontend 'dist'
-$ver = '1.5.37'
+$ver = '1.5.38'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $bust = "$ver-$stamp"
 

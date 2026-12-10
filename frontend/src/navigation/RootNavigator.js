@@ -49,6 +49,14 @@ function withBoundary(Screen) {
 const SafeHomeMapScreen = withBoundary(HomeMapScreen);
 const SafeBookRideScreen = withBoundary(BookRideScreen);
 const SafeTrackRideScreen = withBoundary(TrackRideScreen);
+const SafeLandingHomeScreen = withBoundary(LandingHomeScreen);
+const SafeHistoryScreen = withBoundary(HistoryScreen);
+const SafeProfileScreen = withBoundary(ProfileScreen);
+const SafeRiderDashboardScreen = withBoundary(RiderDashboardScreen);
+const SafeSendPackageScreen = withBoundary(SendPackageScreen);
+const SafeAdminDashboardScreen = withBoundary(AdminDashboardScreen);
+const SafeLoginScreen = withBoundary(LoginScreen);
+const SafeRegisterScreen = withBoundary(RegisterScreen);
 
 function TabIcon({ name, focused }) {
   return (
@@ -114,7 +122,7 @@ function PassengerTabs() {
         >
           <Tab.Screen
             name="Home"
-            component={LandingHomeScreen}
+            component={SafeLandingHomeScreen}
             options={{
               title: t('home'),
               tabBarIcon: ({ focused }) => <TabIcon name="home" focused={focused} />,
@@ -149,7 +157,7 @@ function PassengerTabs() {
           />
           <Tab.Screen
             name="History"
-            component={HistoryScreen}
+            component={SafeHistoryScreen}
             options={{
               title: t('rides'),
               tabBarIcon: ({ focused }) => <TabIcon name="clock" focused={focused} />,
@@ -158,7 +166,7 @@ function PassengerTabs() {
           />
           <Tab.Screen
             name="Profile"
-            component={ProfileScreen}
+            component={SafeProfileScreen}
             options={{
               title: t('profile'),
               tabBarIcon: ({ focused }) => <TabIcon name="user" focused={focused} />,
@@ -192,7 +200,7 @@ function RiderTabs() {
         >
           <Tab.Screen
             name="Duty"
-            component={RiderDashboardScreen}
+            component={SafeRiderDashboardScreen}
             options={{
               title: t('incomingRequests'),
               tabBarIcon: ({ focused }) => <TabIcon name="motorcycle" focused={focused} />,
@@ -222,7 +230,7 @@ function RiderTabs() {
           />
           <Tab.Screen
             name="History"
-            component={HistoryScreen}
+            component={SafeHistoryScreen}
             options={{
               title: t('rides'),
               tabBarIcon: ({ focused }) => <TabIcon name="clock" focused={focused} />,
@@ -230,7 +238,7 @@ function RiderTabs() {
           />
           <Tab.Screen
             name="Profile"
-            component={ProfileScreen}
+            component={SafeProfileScreen}
             options={{
               title: t('profile'),
               tabBarIcon: ({ focused }) => <TabIcon name="user" focused={focused} />,
@@ -353,12 +361,12 @@ export default function RootNavigator() {
             ) : null}
             <Stack.Screen
               name="Landing"
-              component={LandingHomeScreen}
+              component={SafeLandingHomeScreen}
               options={{ animation: 'fade', animationDuration: 260 }}
             />
             <Stack.Screen
               name="Login"
-              component={LoginScreen}
+              component={SafeLoginScreen}
               options={{
                 title: t('login') || 'Sign in',
                 animation: 'slide_from_right',
@@ -367,10 +375,10 @@ export default function RootNavigator() {
             />
             <Stack.Screen
               name="Register"
-              component={RegisterScreen}
+              component={SafeRegisterScreen}
               options={{
                 headerShown: false,
-                title: t('createAccount'),
+                title: t('signUp') || 'Sign up',
                 animation: 'slide_from_right',
                 animationDuration: 280,
               }}
@@ -408,7 +416,7 @@ export default function RootNavigator() {
             />
             <Stack.Screen
               name="SendPackage"
-              component={SendPackageScreen}
+              component={SafeSendPackageScreen}
               options={{
                 headerShown: true,
                 title: t('sendPackage'),
@@ -419,7 +427,7 @@ export default function RootNavigator() {
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
             <Stack.Screen
               name="AdminDashboard"
-              component={AdminDashboardScreen}
+              component={SafeAdminDashboardScreen}
               options={{ title: 'Admin' }}
             />
             <Stack.Screen

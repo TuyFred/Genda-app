@@ -1,5 +1,5 @@
 // Maps backend error messages to localized i18n keys.
-// Usage: const key = mapErrorToKey(message); const text = t(key);
+// Usage: const text = getApiError(err, t) || localizedError(t, message);
 
 const RULES = [
   { match: /network error|failed to fetch|econnaborted|network request failed|timeout of \d+/i, key: 'connectionFailed' },
@@ -43,15 +43,56 @@ export function errorKey(message) {
   return null;
 }
 
-// Returns localized text for a backend error message, falling back to the raw message.
+/** Raw backend / Error message → localized string. */
 export function localizedError(t, message) {
   const key = errorKey(message);
-  if (key) return t(key);
-  return message || t('error');
+  if (key && typeof t === 'function') return t(key);
+  if (message) return String(message);
+  return typeof t === 'function' ? t('error') : 'Error';
 }
 
-// Throws a normalized error keeping the HTTP status and response data so callers
-// can use err?.response?.data?.message as before.
+/**
+ * Prefer axios response body, then network code, then Error.message.
+ * Always returns a user-facing string when `t` is provided.
+ */
+export function getApiError(err, t) {
+  const status = err?.response?.status;
+  const raw =
+    err?.response?.data?.message ||
+    err?.response?.data?.error ||
+    (Array.isArray(err?.response?.data?.errors) && err.response.data.errors[0]?.message) ||
+    err?.message ||
+    '';
+
+  if (!err?.response) {
+    const net =
+      err?.code === 'ECONNABORTED' ||
+      err?.code === 'ERR_NETWORK' ||
+      /network|timeout|failed to fetch/i.test(String(raw || err?.code || ''));
+    if (net) {
+      return typeof t === 'function' ? t('connectionFailed') : 'Connection failed';
+    }
+  }
+
+  if (status === 404 && !raw) {
+    return typeof t === 'function' ? t('errRideGone') || t('error') : 'Not found';
+  }
+  if (status >= 500 && !raw) {
+    return typeof t === 'function' ? t('somethingWentWrong') || t('error') : 'Something went wrong';
+  }
+
+  return localizedError(t, raw || (typeof t === 'function' ? t('error') : 'Error'));
+}
+
+/** Annotate axios errors for callers (network vs HTTP). */
 export function normalizeError(err) {
+  if (!err || typeof err !== 'object') return err;
+  try {
+    err.isNetwork = !err.response;
+    err.status = err.response?.status || null;
+    err.apiMessage = err.response?.data?.message || err.message || null;
+  } catch {
+    /* ignore */
+  }
   return err;
 }

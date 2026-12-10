@@ -6,6 +6,7 @@ import {
   setUnauthorizedHandler,
   persistToken,
   clearSessionStorage,
+  clearMemoryAuth,
   setSessionWritable,
 } from '../services/api';
 import { disconnectSocket, setSocketAuthToken } from '../services/socket';
@@ -61,27 +62,29 @@ export function AuthProvider({ children }) {
         setSessionWritable(true);
         await persistToken(stored);
         if (gen !== sessionGenRef.current) return;
-        setToken(stored);
         const { data } = await authApi.me();
         if (gen !== sessionGenRef.current) return;
+        const nextToken = data?.data?.token || stored;
         if (data?.data?.token) {
           await persistToken(data.data.token);
           if (gen !== sessionGenRef.current) return;
-          setToken(data.data.token);
         }
-        setUser(data.data.user);
-        setRider(data.data.rider);
+        // Only mark logged-in after /auth/me succeeds (avoids token-without-user)
+        setToken(nextToken);
+        setUser(data?.data?.user || null);
+        setRider(data?.data?.rider || null);
       } catch (err) {
         if (gen !== sessionGenRef.current) return;
         const status = err?.response?.status;
+        disconnectSocket();
+        setToken(null);
+        setUser(null);
+        setRider(null);
         if (status === 401 || status === 403) {
-          setSessionWritable(false);
           await clearSessionStorage();
-          setSocketAuthToken('');
-          disconnectSocket();
-          setToken(null);
-          setUser(null);
-          setRider(null);
+        } else {
+          // Network / 5xx: guest UI now; keep disk token for next cold start
+          clearMemoryAuth();
         }
       } finally {
         if (gen === sessionGenRef.current) setLoading(false);

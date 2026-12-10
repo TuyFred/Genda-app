@@ -16,7 +16,19 @@ const { privacyHtml, termsHtml } = require('./legalPages');
 const { seedIfEmpty } = require('./config/seed');
 const { isConfigured: brevoReady } = require('./services/emailService');
 
-const API_VERSION = '1.5.37';
+const API_VERSION = '1.5.38';
+const { fail } = require('./utils/response');
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[GENDA] unhandledRejection', reason?.message || reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[GENDA] uncaughtException', err?.message || err);
+  // Keep Passenger/cPanel process alive in production so /health stays up
+  if (process.env.NODE_ENV !== 'production') {
+    process.exit(1);
+  }
+});
 const appRoot = path.join(__dirname, '..');
 const publicRoot = path.join(appRoot, 'public');
 const webCandidates = [
@@ -345,6 +357,9 @@ app.use('/api/maps', mapsRoutes);
 app.use('/api/notifications', require('./routes/notificationRoutes'));
 app.use('/api/uploads', uploadRoutes);
 
+/** Unknown API routes → JSON (never HTML/SPA 404 for /api/* clients). */
+app.use('/api', (req, res) => fail(res, 'Not found', 404));
+
 /**
  * Serve Expo web assets + SPA fallback.
  * Avoid Express app.get('*') — it breaks on newer path-to-regexp (cPanel 500 JSON on .js files).
@@ -436,14 +451,19 @@ app.get('/', (_req, res) => {
 });
 
 app.use((err, req, res, _next) => {
-  console.error(err);
+  console.error('[GENDA] express error', err?.message || err);
   const p = req.path || '';
   if (p.startsWith('/_expo') || /\.(js|css|map|png|jpg|svg|ttf|woff2?)$/i.test(p)) {
     if (!res.headersSent) res.status(500).type('text').send('Server error');
     return;
   }
   if (!res.headersSent) {
-    res.status(500).json({ success: false, message: 'Internal server error' });
+    const status = Number(err?.status || err?.statusCode) || 500;
+    const message =
+      status >= 500
+        ? 'Internal server error'
+        : err?.message || 'Request failed';
+    res.status(status).json({ success: false, message });
   }
 });
 
@@ -534,4 +554,7 @@ async function start() {
   setInterval(runExpiryJobs, 15 * 1000);
 }
 
-start();
+start().catch((err) => {
+  console.error('[GENDA] failed to start', err?.message || err);
+  if (process.env.NODE_ENV !== 'production') process.exit(1);
+});

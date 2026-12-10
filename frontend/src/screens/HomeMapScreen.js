@@ -183,7 +183,7 @@ export default function HomeMapScreen({ navigation }) {
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
         console.log('nearby error', err?.message);
       }
-      setNearbyHint('');
+      setNearbyHint(t('connectionFailed') || t('tryAgainWiden') || '');
     }
   };
 

@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { API_URL } from '../constants/theme';
 import { ADMIN_PAGE_SIZE } from '../constants/admin';
 import { setSocketAuthToken } from './socket';
+import { normalizeError } from '../utils/errors';
 
 const api = axios.create({
   baseURL: `${API_URL}/api`,
@@ -49,6 +50,13 @@ export async function clearSessionStorage(extraKeys = []) {
   } catch {
     await AsyncStorage.removeItem('token');
   }
+}
+
+/** Drop in-memory auth only — keeps AsyncStorage token for a later cold-start retry. */
+export function clearMemoryAuth() {
+  sessionWritable = false;
+  memoryToken = null;
+  setSocketAuthToken('');
 }
 
 api.interceptors.request.use(async (config) => {
@@ -105,7 +113,7 @@ api.interceptors.response.use(
         }, 800);
       }
     }
-    return Promise.reject(error);
+    return Promise.reject(normalizeError(error));
   }
 );
 
