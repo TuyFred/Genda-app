@@ -85,7 +85,7 @@ async function status(req, res) {
     map_data: 'openstreetmap',
     tiles: 'openfreemap+carto_fallback',
     routing: 'osrm',
-    geocoding: 'nominatim',
+    geocoding: 'photon+nominatim',
     geolocation: true,
     socket_io: true,
     google_maps_enabled: false,
@@ -94,7 +94,7 @@ async function status(req, res) {
     osm_ok: !!probe.ok,
     google_status: 'disabled',
     message:
-      'GENDA: MapLibre + OpenStreetMap (OpenFreeMap tiles), OSRM routes, Nominatim search, Expo Location GPS, Socket.IO tracking — no Google Maps API key.',
+      'GENDA: MapLibre + OpenStreetMap (OpenFreeMap tiles), OSRM routes, Photon+Nominatim search, Expo Location GPS, Socket.IO tracking — no Google Maps API key.',
   });
 }
 

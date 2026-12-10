@@ -30,9 +30,14 @@ const MapCtx = createContext(null);
 
 function regionToCenter(region) {
   if (!region) return { lat: -1.94, lng: 29.87, zoom: 8 };
-  const latDelta = region.latitudeDelta || 0.05;
+  const lat = Number(region.latitude);
+  const lng = Number(region.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return { lat: -1.94, lng: 29.87, zoom: 8 };
+  }
+  const latDelta = Number(region.latitudeDelta) || 0.05;
   const zoom = Math.max(7, Math.min(19, Math.round(Math.log2(360 / latDelta))));
-  return { lat: region.latitude, lng: region.longitude, zoom };
+  return { lat, lng, zoom };
 }
 
 function applyGendaBlue(map) {
@@ -80,8 +85,8 @@ function ensureRouteLayer(map) {
       type: 'line',
       source: 'genda-routes',
       paint: {
-        'line-color': ['get', 'color'],
-        'line-width': ['get', 'width'],
+        'line-color': ['coalesce', ['get', 'color'], '#3B7DD8'],
+        'line-width': ['coalesce', ['get', 'width'], 5],
         'line-opacity': 0.95,
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -108,8 +113,12 @@ const POI_KIND_SET = new Set([
   'restaurant',
 ]);
 
+/** Reject null/undefined before Number() — Number(null)===0 falsely looks valid. */
 function validLngLat(lng, lat) {
-  return Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  if (lng == null || lat == null) return false;
+  const ln = Number(lng);
+  const la = Number(lat);
+  return Number.isFinite(ln) && Number.isFinite(la) && Math.abs(la) <= 90 && Math.abs(ln) <= 180;
 }
 
 function pinEl(color, label, kind, title) {
@@ -190,9 +199,11 @@ const MapView = forwardRef(function MapView(
     animateToRegion: (next) => {
       const map = mapRef.current;
       if (!map || !next) return;
-      const { zoom } = regionToCenter(next);
+      if (!validLngLat(next.longitude, next.latitude)) return;
+      const { lat, lng, zoom } = regionToCenter(next);
+      if (!validLngLat(lng, lat)) return;
       map.easeTo({
-        center: [next.longitude, next.latitude],
+        center: [lng, lat],
         zoom,
         duration: 500,
       });
@@ -203,24 +214,42 @@ const MapView = forwardRef(function MapView(
       const bounds = new maplibregl.LngLatBounds();
       let n = 0;
       coords.forEach((c) => {
-        const lng = Number(c?.longitude);
-        const lat = Number(c?.latitude);
-        if (!validLngLat(lng, lat)) return;
+        if (!validLngLat(c?.longitude, c?.latitude)) return;
+        const lng = Number(c.longitude);
+        const lat = Number(c.latitude);
         bounds.extend([lng, lat]);
         n += 1;
       });
       if (!n) return;
-      const pad = opts.edgePadding || {};
-      map.fitBounds(bounds, {
-        padding: {
-          top: Number(pad.top) || 48,
-          right: Number(pad.right) || 48,
-          bottom: Number(pad.bottom) || 48,
-          left: Number(pad.left) || 48,
-        },
-        animate: opts.animated !== false,
-        maxZoom: 17,
-      });
+      try {
+        const canvas = map.getCanvas?.();
+        const w = Number(canvas?.clientWidth) || Number(canvas?.width) || 0;
+        const h = Number(canvas?.clientHeight) || Number(canvas?.height) || 0;
+        if (w > 0 && h > 0 && (w < 48 || h < 48)) return;
+        const pad = opts.edgePadding || {};
+        const maxY = h > 0 ? Math.max(12, Math.floor(h * 0.22)) : 48;
+        const maxX = w > 0 ? Math.max(12, Math.floor(w * 0.22)) : 48;
+        let top = Math.min(Math.max(0, Number(pad.top) || 40), maxY);
+        let right = Math.min(Math.max(0, Number(pad.right) || 40), maxX);
+        let bottom = Math.min(Math.max(0, Number(pad.bottom) || 40), maxY);
+        let left = Math.min(Math.max(0, Number(pad.left) || 40), maxX);
+        if (h > 0 && top + bottom >= h - 24) {
+          top = Math.min(20, maxY);
+          bottom = Math.min(20, maxY);
+        }
+        if (w > 0 && left + right >= w - 24) {
+          left = Math.min(20, maxX);
+          right = Math.min(20, maxX);
+        }
+        map.fitBounds(bounds, {
+          padding: { top, right, bottom, left },
+          animate: opts.animated !== false,
+          maxZoom: 16,
+          duration: 450,
+        });
+      } catch {
+        /* Map cannot fit within canvas — ignore */
+      }
     },
   }));
 
@@ -244,9 +273,47 @@ const MapView = forwardRef(function MapView(
       mapRef.current = map;
 
       let booted = false;
+      const disarmTerrain = () => {
+        try {
+          if (typeof map.setTerrain === 'function') map.setTerrain(null);
+        } catch {
+          /* OpenFreeMap terrain DEM nulls */
+        }
+        try {
+          const style = map.getStyle?.();
+          const sources = style?.sources || {};
+          Object.keys(sources).forEach((id) => {
+            const src = sources[id];
+            if (src?.type === 'raster-dem' || /terrain|dem|hillshade/i.test(id)) {
+              try {
+                if (map.getLayer?.(id)) map.removeLayer(id);
+              } catch {
+                /* ignore */
+              }
+              try {
+                if (map.getSource?.(id)) map.removeSource(id);
+              } catch {
+                /* ignore */
+              }
+            }
+          });
+          (style?.layers || []).forEach((layer) => {
+            if (layer?.type === 'hillshade' || /hillshade|terrain/i.test(String(layer?.id || ''))) {
+              try {
+                map.removeLayer(layer.id);
+              } catch {
+                /* ignore */
+              }
+            }
+          });
+        } catch {
+          /* ignore */
+        }
+      };
       const onLoad = () => {
         if (cancelled) return;
         booted = true;
+        disarmTerrain();
         applyGendaBlue(map);
         ensureRouteLayer(map);
         setMapInstance(map);
@@ -255,6 +322,7 @@ const MapView = forwardRef(function MapView(
 
       map.on('load', onLoad);
       map.on('style.load', () => {
+        disarmTerrain();
         applyGendaBlue(map);
         ensureRouteLayer(map);
       });
@@ -323,9 +391,15 @@ const MapView = forwardRef(function MapView(
 
   useEffect(() => {
     if (!ready || !region || !mapRef.current) return;
-    const { zoom } = regionToCenter(region);
-    mapRef.current.setCenter([region.longitude, region.latitude]);
-    mapRef.current.setZoom(zoom);
+    if (!validLngLat(region.longitude, region.latitude)) return;
+    const { lat, lng, zoom } = regionToCenter(region);
+    if (!validLngLat(lng, lat)) return;
+    try {
+      mapRef.current.setCenter([lng, lat]);
+      mapRef.current.setZoom(zoom);
+    } catch {
+      /* ignore bad camera */
+    }
   }, [region, ready]);
 
   useEffect(() => {
@@ -335,7 +409,10 @@ const MapView = forwardRef(function MapView(
 
     const draw = (coords) => {
       if (cancelled || !coords) return;
-      const ll = [coords.longitude, coords.latitude];
+      if (!validLngLat(coords.longitude, coords.latitude)) return;
+      const lng = Number(coords.longitude);
+      const lat = Number(coords.latitude);
+      const ll = [lng, lat];
       if (!gpsMarkerRef.current) {
         gpsMarkerRef.current = new maplibregl.Marker({
           element: pinEl(null, null, 'user'),
@@ -415,9 +492,9 @@ export function Marker({
 
   useEffect(() => {
     if (!ctx?.ready || !ctx.map || !coordinate) return undefined;
+    if (!validLngLat(coordinate.longitude, coordinate.latitude)) return undefined;
     const lng = Number(coordinate.longitude);
     const lat = Number(coordinate.latitude);
-    if (!validLngLat(lng, lat)) return undefined;
     const map = ctx.map;
     const color = pinColor || Colors.primary;
     let marker;
@@ -455,13 +532,24 @@ export function Marker({
       ctx.markersRef.current.delete(id);
       markerRef.current = null;
     };
-  }, [ctx?.ready, ctx?.map, Boolean(coordinate), pinColor, title, description, kind, label, id]);
+  }, [
+    ctx?.ready,
+    ctx?.map,
+    coordinate?.latitude,
+    coordinate?.longitude,
+    pinColor,
+    title,
+    description,
+    kind,
+    label,
+    id,
+  ]);
 
   useEffect(() => {
     if (!markerRef.current || !coordinate) return;
+    if (!validLngLat(coordinate.longitude, coordinate.latitude)) return;
     const lng = Number(coordinate.longitude);
     const lat = Number(coordinate.latitude);
-    if (!validLngLat(lng, lat)) return;
     try {
       markerRef.current.setLngLat([lng, lat]);
     } catch {
@@ -488,8 +576,8 @@ export function Polyline({
     const bag = ctx.polyRef.current;
 
     const safeCoords = coordinates
-      .map((c) => [Number(c.longitude), Number(c.latitude)])
-      .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat));
+      .filter((c) => validLngLat(c?.longitude, c?.latitude))
+      .map((c) => [Number(c.longitude), Number(c.latitude)]);
     if (safeCoords.length < 2) return undefined;
 
     const feature = {

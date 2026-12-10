@@ -258,7 +258,12 @@ function FooterItem({ icon, label, color, onPress }) {
   return (
     <TouchableOpacity style={styles.footerItem} onPress={onPress} activeOpacity={0.75} hitSlop={6}>
       <FontAwesome5 name={icon} size={17} color={tint} solid />
-      <Text style={[styles.footerLabel, { color: tint }]} numberOfLines={1}>
+      <Text
+        style={[styles.footerLabel, { color: tint }]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+      >
         {label}
       </Text>
     </TouchableOpacity>
@@ -405,10 +410,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   footerLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
     textAlign: 'center',
-    letterSpacing: 0.1,
-    maxWidth: 80,
+    letterSpacing: 0,
+    maxWidth: 96,
   },
 });
+

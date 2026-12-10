@@ -39,9 +39,10 @@ export function scrollInputIntoView(scrollRef, fieldRef, opts = {}) {
   if (!scroll || !field) return;
 
   const {
-    topGap = 28,
+    topGap = 24,
     keyboardHeight = 0,
-    aboveKeyboard = 140,
+    // Keep the caret / field clearly above the soft keyboard
+    aboveKeyboard = 220,
   } = typeof opts === 'number' ? { topGap: opts } : opts;
 
   const run = () => {
@@ -51,9 +52,11 @@ export function scrollInputIntoView(scrollRef, fieldRef, opts = {}) {
     }
 
     const winH = Dimensions.get('window').height;
-    const visibleH = Math.max(220, winH - Math.max(0, keyboardHeight));
-    const targetFromTop = Math.min(topGap, Math.max(16, visibleH * 0.12));
-    const keyboardClearance = Math.max(aboveKeyboard, Math.round(keyboardHeight * 0.35));
+    const kb = Math.max(0, keyboardHeight);
+    const visibleH = Math.max(220, winH - kb);
+    // Prefer upper third of the visible area so the user can see what they type
+    const targetFromTop = Math.min(Math.max(topGap, 20), Math.max(24, Math.round(visibleH * 0.18)));
+    const keyboardClearance = Math.max(aboveKeyboard, Math.round(kb * 0.45) + 48);
 
     try {
       if (typeof scroll.scrollResponderScrollNativeHandleToKeyboard === 'function') {

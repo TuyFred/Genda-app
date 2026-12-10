@@ -1,151 +1,16 @@
 /**
- * Hotfix: passengers can see On-duty riders (nearby + presence).
- * Loaded from server.js BEFORE /api/riders routes so it overrides the old nearby handler.
+ * Nearby / presence — thin wrapper over the canonical matcher so passengers,
+ * estimate, rematch, and book all use the same On-duty rules.
+ * Loaded from server.js BEFORE /api/riders routes.
  */
 const { query } = require('./config/db');
-
-function haversineKm(lat1, lng1, lat2, lng2) {
-  const toRad = (d) => (d * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function isInRwanda(lat, lng) {
-  const la = Number(lat);
-  const ln = Number(lng);
-  if (!Number.isFinite(la) || !Number.isFinite(ln)) return false;
-  return la >= -2.9 && la <= -1.0 && ln >= 28.8 && ln <= 31.0;
-}
-
-async function releaseStuck() {
-  await query(
-    `UPDATE rides
-     SET rider_id = NULL, vehicle_id = NULL, offer_expires_at = NULL, offer_status = 'expired'
-     WHERE status = 'requested'
-       AND rider_id IS NOT NULL
-       AND (
-         offer_expires_at IS NULL
-         OR offer_expires_at <= NOW()
-         OR created_at < DATE_SUB(NOW(), INTERVAL 8 MINUTE)
-       )`
-  ).catch(() => {});
-}
-
-async function refreshOnlinePins() {
-  await query(
-    `UPDATE riders
-     SET last_location_at = NOW()
-     WHERE is_online = 1
-       AND current_lat IS NOT NULL
-       AND current_lng IS NOT NULL
-       AND (last_location_at IS NULL OR last_location_at < DATE_SUB(NOW(), INTERVAL 2 MINUTE))`
-  ).catch(() => {});
-}
-
-async function ensureVehiclesForOnline() {
-  await query(
-    `INSERT INTO vehicles (rider_id, plate_number, moto_type, is_active)
-     SELECT r.id, CONCAT('TEMP-', r.id), 'standard', 1
-     FROM riders r
-     WHERE r.is_online = 1
-       AND NOT EXISTS (
-         SELECT 1 FROM vehicles v WHERE v.rider_id = r.id AND v.is_active = 1
-       )`
-  ).catch(() => {});
-}
-
-async function findMatchable(lat, lng, radiusKm, excludeIds = []) {
-  await releaseStuck();
-  await refreshOnlinePins();
-  await ensureVehiclesForOnline();
-
-  const rows = await query(
-    `SELECT
-       r.id AS rider_id,
-       r.user_id,
-       r.current_lat,
-       r.current_lng,
-       r.rating_avg,
-       r.total_rides,
-       u.full_name,
-       u.avatar_url,
-       v.id AS vehicle_id,
-       v.plate_number,
-       v.moto_type,
-       v.brand,
-       v.model,
-       v.color,
-       (SELECT COUNT(*) FROM ratings rt WHERE rt.to_user_id = r.user_id) AS rating_count
-     FROM riders r
-     JOIN users u ON u.id = r.user_id
-     LEFT JOIN vehicles v ON v.id = (
-       SELECT vv.id FROM vehicles vv
-       WHERE vv.rider_id = r.id AND vv.is_active = 1
-       ORDER BY vv.id DESC LIMIT 1
-     )
-     WHERE r.is_online = 1
-       AND (r.is_verified = 1 OR IFNULL(r.admin_force_duty, 0) = 1)
-       AND r.current_lat IS NOT NULL
-       AND r.current_lng IS NOT NULL
-       AND u.is_active = 1
-       AND IFNULL(r.subscription_status, '') <> 'blocked'
-       AND (
-         IFNULL(r.admin_force_duty, 0) = 1
-         OR IFNULL(r.admin_free_access, 0) = 1
-         OR (r.subscription_expires_at IS NOT NULL AND r.subscription_expires_at >= NOW())
-       )
-       AND r.id NOT IN (
-         SELECT ri.rider_id FROM rides ri
-         WHERE ri.rider_id IS NOT NULL
-           AND ri.status IN ('accepted', 'rider_arrived', 'in_progress')
-       )`
-  );
-
-  const excluded = new Set((excludeIds || []).map(Number).filter(Boolean));
-  return rows
-    .filter((r) => !excluded.has(Number(r.rider_id)))
-    .map((r) => {
-      const distanceKm =
-        Math.round(
-          haversineKm(
-            Number(lat),
-            Number(lng),
-            Number(r.current_lat),
-            Number(r.current_lng)
-          ) * 100
-        ) / 100;
-      const etaSeconds = Math.max(30, Math.round((distanceKm / 20) * 3600));
-      return {
-        rider_id: r.rider_id,
-        full_name: r.full_name,
-        avatar_url: r.avatar_url,
-        rating_avg: r.rating_avg,
-        total_rides: r.total_rides,
-        current_lat: r.current_lat,
-        current_lng: r.current_lng,
-        vehicle_id: r.vehicle_id,
-        plate_number: r.plate_number,
-        moto_type: r.moto_type,
-        brand: r.brand,
-        model: r.model,
-        color: r.color,
-        distanceKm,
-        etaSeconds,
-        etaMinutes: Math.max(1, Math.round(etaSeconds / 60)),
-        etaRemainderSeconds: etaSeconds % 60,
-        rating_count: Number(r.rating_count) || 0,
-        in_rwanda: isInRwanda(r.current_lat, r.current_lng),
-      };
-    })
-    .filter((r) => Number.isFinite(r.distanceKm) && r.distanceKm <= radiusKm)
-    .sort((a, b) => a.distanceKm - b.distanceKm)
-    .slice(0, 20);
-}
+const {
+  findNearbyRiders,
+  toPublicNearbyRider,
+  countMatchableOnline,
+  releaseExpiredOffersGlobal,
+  isInRwanda,
+} = require('./services/riderMatchingService');
 
 function install(app) {
   try {
@@ -157,9 +22,7 @@ function install(app) {
 
   app.get('/api/riders/presence', async (_req, res) => {
     try {
-      await releaseStuck();
-      await refreshOnlinePins();
-      await ensureVehiclesForOnline();
+      await releaseExpiredOffersGlobal();
       const [online] = await query(`SELECT COUNT(*) AS n FROM riders WHERE is_online = 1`);
       const [withGps] = await query(
         `SELECT COUNT(*) AS n FROM riders
@@ -168,23 +31,37 @@ function install(app) {
       const [verifiedOnline] = await query(
         `SELECT COUNT(*) AS n FROM riders WHERE is_online = 1 AND (is_verified = 1 OR IFNULL(admin_force_duty, 0) = 1)`
       );
-      const near = await findMatchable(-1.9441, 30.0619, 80, []);
-      const any = await findMatchable(-1.9441, 30.0619, 20000, []);
+      const [busyWithPassenger] = await query(
+        `SELECT COUNT(DISTINCT r.id) AS n
+         FROM riders r
+         JOIN rides ri ON ri.rider_id = r.id
+         WHERE r.is_online = 1
+           AND ri.status IN ('accepted', 'rider_arrived', 'in_progress')`
+      );
+      const near = await findNearbyRiders(-1.9441, 30.0619, 80, null, []);
+      const any = await findNearbyRiders(-1.9441, 30.0619, 20000, null, []);
       const nearest = any[0] || null;
+      const nearestInRwanda = nearest
+        ? isInRwanda(nearest.current_lat, nearest.current_lng)
+        : null;
+      const busyN = Number(busyWithPassenger?.n || 0);
       res.json({
         success: true,
         message: 'OK',
         data: {
-          hotfix: 'online-riders-1.5.4',
+          hotfix: 'online-riders-1.5.16',
           online: Number(online?.n || 0),
           with_gps: Number(withGps?.n || 0),
           verified_online: Number(verifiedOnline?.n || 0),
+          online_with_passenger: busyN,
           matchable_near_kigali: near.length,
           nearest_km_from_kigali: nearest?.distanceKm ?? null,
-          nearest_in_rwanda: nearest ? !!nearest.in_rwanda : null,
+          nearest_in_rwanda: nearestInRwanda,
           tip: !nearest
-            ? 'No matchable On-duty rider. Turn On duty with real GPS in Rwanda.'
-            : !nearest.in_rwanda
+            ? busyN > 0
+              ? `${busyN} On-duty rider(s) currently with a passenger (not bookable until trip ends).`
+              : 'No matchable On-duty rider. Turn On duty with GPS (or admin Put On duty).'
+            : !nearestInRwanda
               ? `Rider GPS is outside Rwanda (~${nearest.distanceKm} km from Kigali). Enable real phone location in Rwanda.`
               : 'Passengers should see On-duty riders.',
         },
@@ -199,15 +76,18 @@ function install(app) {
     try {
       const lat = Number(req.query.lat);
       const lng = Number(req.query.lng);
-      let radius = Number(req.query.radius || 40);
-      if (!Number.isFinite(radius) || radius < 40) radius = 40;
-      if (radius > 250) radius = 250;
+      let radius = Number(req.query.radius || 80);
+      if (!Number.isFinite(radius) || radius < 40) radius = 80;
+      // Allow wide Rwanda search from clients; empty lists still expand to country-wide
+      if (radius > 20000) radius = 20000;
+      const motoType = req.query.moto_type || null;
 
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
         return res.status(400).json({ success: false, message: 'lat and lng query params required' });
       }
 
       const excludeIds = [];
+      let selfRiderId = null;
       try {
         const header = req.headers.authorization || '';
         const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -216,41 +96,72 @@ function install(app) {
           const user = verifyToken(token);
           if (user?.id) {
             const [me] = await query('SELECT id FROM riders WHERE user_id = ?', [user.id]);
-            if (me?.id) excludeIds.push(me.id);
+            if (me?.id) {
+              selfRiderId = me.id;
+              excludeIds.push(me.id);
+            }
           }
         }
       } catch {
         /* guest ok */
       }
 
-      let riders = await findMatchable(lat, lng, radius, excludeIds);
+      const opts = { includeBusy: true };
+      let riders = (await findNearbyRiders(lat, lng, radius, motoType, excludeIds, opts)).map(
+        toPublicNearbyRider
+      );
       if (!riders.length) {
-        riders = await findMatchable(lat, lng, 250, excludeIds);
+        riders = (await findNearbyRiders(lat, lng, 250, motoType, excludeIds, opts)).map(
+          toPublicNearbyRider
+        );
         if (riders.length) radius = 250;
       }
       if (!riders.length) {
-        riders = await findMatchable(lat, lng, 20000, excludeIds);
-        if (riders.length) radius = Math.ceil(riders[0].distanceKm || 0);
+        riders = (await findNearbyRiders(lat, lng, 20000, motoType, excludeIds, opts)).map(
+          toPublicNearbyRider
+        );
+        if (riders.length) radius = Math.max(radius, Math.ceil(riders[0].distanceKm || 0));
       }
 
-      const farGps = riders.some((r) => !r.in_rwanda);
+      const available = riders.filter((r) => r.bookable);
+      const onTrip = riders.filter((r) => r.on_trip);
+      const onlineElsewhere = await countMatchableOnline(excludeIds);
+      let emptyHint = null;
+      if (!riders.length) {
+        if (selfRiderId && onlineElsewhere === 0) emptyHint = 'self_or_none';
+        else if (onlineElsewhere > 0) emptyHint = 'online_but_far';
+        else emptyHint = 'none_online';
+      }
+
+      const farGps = riders.some((r) => !isInRwanda(r.current_lat, r.current_lng));
 
       res.json({
         success: true,
         message: 'Success',
         data: {
           count: riders.length,
+          available_count: available.length,
+          on_trip_count: onTrip.length,
           riders,
+          available_riders: available,
+          on_trip_riders: onTrip,
           radius_km: radius,
-          hotfix: 'online-riders-1.5.4',
+          hotfix: 'online-riders-1.5.25',
+          online_matchable: onlineElsewhere,
+          empty_hint: emptyHint,
+          self_excluded: !!selfRiderId,
           rider_gps_outside_rwanda: farGps,
           message: riders.length
             ? farGps
               ? 'Motors found. Rider GPS looks outside Rwanda — enable real phone location.'
-              : 'Nearby motors found. First listed arrives soonest.'
-            : excludeIds.length
-              ? 'No other motors nearby. Book with a passenger account if you are On duty.'
-              : 'No motors nearby right now. Rider must be On duty with GPS.',
+              : available.length
+                ? `${available.length} online and free · ${onTrip.length} on a trip nearby`
+                : `${onTrip.length} motor(s) online but currently on a trip`
+            : emptyHint === 'online_but_far'
+              ? 'Motors are online but far from this pickup — move the pin or wait.'
+              : emptyHint === 'self_or_none'
+                ? 'No other motors nearby. Book with a passenger account if you are On duty.'
+                : 'No motors nearby right now. Rider must be On duty with GPS.',
         },
       });
     } catch (err) {
@@ -259,7 +170,71 @@ function install(app) {
     }
   });
 
-  console.log('[GENDA] hotfix-online-riders 1.5.4 installed');
+  // Soft GPS heartbeat — never 500 (covers older controllers still on live)
+  app.post('/api/riders/location', async (req, res) => {
+    const soft = (extra = {}) =>
+      res.status(200).json({
+        success: true,
+        message: 'Location soft-acked',
+        data: { updated: false, soft: true, hotfix: 'location-1.5.28', ...extra },
+      });
+    try {
+      const header = req.headers.authorization || '';
+      const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+      if (!token) return soft({ reason: 'no_token' });
+      let user;
+      try {
+        const { verifyToken } = require('./utils/helpers');
+        user = verifyToken(token);
+      } catch {
+        return soft({ reason: 'bad_token' });
+      }
+      if (!user?.id || (user.role && user.role !== 'rider')) return soft({ reason: 'not_rider' });
+
+      const lat = Number(req.body?.lat);
+      const lng = Number(req.body?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        return soft({ reason: 'bad_coords' });
+      }
+
+      const [rider] = await query('SELECT id, is_online FROM riders WHERE user_id = ?', [user.id]);
+      if (!rider) return soft({ reason: 'no_rider' });
+
+      await query(
+        `UPDATE riders SET current_lat = ?, current_lng = ?, last_location_at = NOW() WHERE id = ?`,
+        [lat, lng, rider.id]
+      );
+
+      try {
+        const io = req.app.get('io');
+        if (io) {
+          const online = Number(rider.is_online) === 1;
+          const payload = {
+            rider_id: rider.id,
+            lat,
+            lng,
+            is_online: online,
+            at: new Date().toISOString(),
+          };
+          if (online) io.to('map:nearby').emit('rider:location', payload);
+          io.to('staff').emit('rider:location', payload);
+        }
+      } catch {
+        /* ignore emit */
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: 'Success',
+        data: { updated: true, hotfix: 'location-1.5.28' },
+      });
+    } catch (err) {
+      console.warn('location hotfix', err?.message || err);
+      return soft({ reason: 'exception' });
+    }
+  });
+
+  console.log('[GENDA] hotfix-online-riders 1.5.28 installed (nearby + soft location)');
 }
 
 module.exports = { install };

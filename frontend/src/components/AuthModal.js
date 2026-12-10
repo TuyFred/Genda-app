@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   Modal,
   TouchableOpacity,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   ActivityIndicator,
   Pressable,
@@ -25,6 +26,7 @@ import { localizedError } from '../utils/errors';
 import { normalizeLoginId, normalizeE164, isValidPhone, looksLikeEmail } from '../utils/phone';
 import PhoneInputField from './PhoneInputField';
 import { scrollInputIntoView } from '../utils/formScroll';
+import { blurActiveWebElement } from '../utils/webA11y';
 
 function strongEnough(password) {
   const p = String(password || '');
@@ -36,6 +38,9 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
   const { login, register } = useAuth();
   const { t } = useLanguage();
   const { showToast } = useToast();
+  useEffect(() => {
+    if (visible) blurActiveWebElement();
+  }, [visible]);
   const [mode, setMode] = useState(initialMode);
   const [loading, setLoading] = useState(false);
   const submitLock = useRef(false);
@@ -85,12 +90,39 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
     if (errors[k]) setErrors((e) => ({ ...e, [k]: null }));
   };
 
-  const focusScroll = (key) => () =>
+  const [kbHeight, setKbHeight] = React.useState(0);
+  const focusedKeyRef = React.useRef(null);
+
+  React.useEffect(() => {
+    if (!visible) return undefined;
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvt, (e) => {
+      const h = e?.endCoordinates?.height || 0;
+      setKbHeight(h);
+      if (focusedKeyRef.current && fieldRefs[focusedKeyRef.current]) {
+        scrollInputIntoView(scrollRef, fieldRefs[focusedKeyRef.current], {
+          topGap: 16,
+          aboveKeyboard: 240,
+          keyboardHeight: h,
+        });
+      }
+    });
+    const hide = Keyboard.addListener(hideEvt, () => setKbHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [visible]);
+
+  const focusScroll = (key) => () => {
+    focusedKeyRef.current = key;
     scrollInputIntoView(scrollRef, fieldRefs[key], {
       topGap: 16,
-      aboveKeyboard: 170,
-      keyboardHeight: 280,
+      aboveKeyboard: 240,
+      keyboardHeight: kbHeight || 280,
     });
+  };
 
   const flash = (type, text) => {
     setFormMessage({ type, text });
@@ -257,7 +289,11 @@ export default function AuthModal({ visible, onClose, initialMode = 'login' }) {
               nestedScrollEnabled
               bounces={false}
               style={styles.formScroll}
-              contentContainerStyle={styles.formContent}
+              contentContainerStyle={[
+                styles.formContent,
+                { paddingBottom: 28 + (kbHeight > 0 ? kbHeight + 40 : 0) },
+              ]}
+              automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
             >
               {mode === 'register' && (
                 <View style={styles.roleRow}>

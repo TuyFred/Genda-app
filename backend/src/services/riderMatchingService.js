@@ -12,7 +12,7 @@ function isInRwanda(lat, lng) {
   return la >= -2.9 && la <= -1.0 && ln >= 28.8 && ln <= 31.0;
 }
 
-/** Clear abandoned offers so riders stop looking "busy" forever. */
+/** Clear abandoned offers / trips so On-duty riders stop looking "busy" forever. */
 async function releaseExpiredOffersGlobal() {
   try {
     await query(
@@ -26,21 +26,110 @@ async function releaseExpiredOffersGlobal() {
            OR created_at < DATE_SUB(NOW(), INTERVAL 8 MINUTE)
          )`
     );
+    // Abandoned accepted / arrived (never started) — free the rider for new bookings
+    await query(
+      `UPDATE rides
+       SET status = 'cancelled', offer_status = 'abandoned', offer_expires_at = NULL
+       WHERE status IN ('accepted', 'rider_arrived')
+         AND rider_id IS NOT NULL
+         AND COALESCE(updated_at, created_at) < DATE_SUB(NOW(), INTERVAL 30 MINUTE)`
+    ).catch(async () => {
+      await query(
+        `UPDATE rides
+         SET status = 'cancelled', offer_status = 'abandoned', offer_expires_at = NULL
+         WHERE status IN ('accepted', 'rider_arrived')
+           AND rider_id IS NOT NULL
+           AND created_at < DATE_SUB(NOW(), INTERVAL 30 MINUTE)`
+      );
+    });
+    // Very stale in_progress (app crash / abandoned trip) — 4 hours
+    await query(
+      `UPDATE rides
+       SET status = 'cancelled', offer_status = 'abandoned', offer_expires_at = NULL
+       WHERE status = 'in_progress'
+         AND rider_id IS NOT NULL
+         AND COALESCE(updated_at, created_at) < DATE_SUB(NOW(), INTERVAL 4 HOUR)`
+    ).catch(async () => {
+      await query(
+        `UPDATE rides
+         SET status = 'cancelled', offer_status = 'abandoned', offer_expires_at = NULL
+         WHERE status = 'in_progress'
+           AND rider_id IS NOT NULL
+           AND created_at < DATE_SUB(NOW(), INTERVAL 4 HOUR)`
+      );
+    });
   } catch (err) {
     console.warn('releaseExpiredOffersGlobal', err?.message || err);
   }
 }
 
+/** Keep online pins fresh so nearby + book agree after admin Put On duty. */
+async function refreshOnlinePins() {
+  await query(
+    `UPDATE riders
+     SET last_location_at = NOW()
+     WHERE is_online = 1
+       AND current_lat IS NOT NULL
+       AND current_lng IS NOT NULL
+       AND (last_location_at IS NULL OR last_location_at < DATE_SUB(NOW(), INTERVAL 2 MINUTE))`
+  ).catch(() => {});
+}
+
+/** Auto-create/reactivate vehicles + normalize moto_type so filters don't hide On-duty riders. */
+async function ensureMatchableVehicles() {
+  await query(
+    `INSERT INTO vehicles (rider_id, plate_number, moto_type, is_active)
+     SELECT r.id, CONCAT('TEMP-', r.id), 'fuel', 1
+     FROM riders r
+     WHERE r.is_online = 1
+       AND NOT EXISTS (
+         SELECT 1 FROM vehicles v WHERE v.rider_id = r.id AND v.is_active = 1
+       )`
+  ).catch(() => {});
+  await query(
+    `UPDATE vehicles
+     SET moto_type = 'fuel'
+     WHERE is_active = 1
+       AND (moto_type IS NULL OR TRIM(moto_type) = '' OR moto_type = 'standard')`
+  ).catch(() => {});
+}
+
+const BUSY_RIDE_SQL = `
+  EXISTS (
+    SELECT 1 FROM rides ri
+    WHERE ri.rider_id = r.id
+      AND (
+        ri.status IN ('accepted', 'rider_arrived', 'in_progress')
+        OR (
+          ri.status = 'requested'
+          AND ri.offer_expires_at IS NOT NULL
+          AND ri.offer_expires_at > NOW()
+          AND ri.created_at >= DATE_SUB(NOW(), INTERVAL 8 MINUTE)
+        )
+      )
+  )
+`;
+
 /**
  * Find online nearby riders within radiusKm, sorted by distance (nearest first).
- * Excludes blocked, busy (on trip / fresh pending offer), and optional excludeIds.
+ * By default excludes busy (on trip / fresh pending offer).
+ * Pass { includeBusy: true } so passengers can see online + on-trip pins.
  */
-async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, excludeIds = []) {
+async function findNearbyRiders(
+  lat,
+  lng,
+  radiusKm = 5,
+  motoType = null,
+  excludeIds = [],
+  { includeBusy = false } = {}
+) {
   await ensureRiderForceDutyColumn().catch(() => {});
   await releaseExpiredOffersGlobal();
+  await refreshOnlinePins();
+  await ensureMatchableVehicles();
 
   // Must match book / assertRiderAvailable (GPS_FRESH_MINUTES) or nearby shows riders that book rejects.
-  const freshMinutes = Number(GPS_FRESH_MINUTES) || 120;
+  const freshMinutes = Number(GPS_FRESH_MINUTES) || 360;
 
   let sql = `
     SELECT
@@ -62,7 +151,8 @@ async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, exclude
       v.brand,
       v.model,
       v.color,
-      (SELECT COUNT(*) FROM ratings rt WHERE rt.to_user_id = r.user_id) AS rating_count
+      (SELECT COUNT(*) FROM ratings rt WHERE rt.to_user_id = r.user_id) AS rating_count,
+      CASE WHEN ${BUSY_RIDE_SQL} THEN 1 ELSE 0 END AS on_trip
     FROM riders r
     JOIN users u ON u.id = r.user_id
     LEFT JOIN vehicles v ON v.id = (
@@ -86,28 +176,26 @@ async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, exclude
       AND IFNULL(r.subscription_status, '') <> 'blocked'
       AND v.id IS NOT NULL
       AND (
-        r.last_location_at IS NULL
+        IFNULL(r.admin_force_duty, 0) = 1
+        OR r.last_location_at IS NULL
         OR r.last_location_at >= DATE_SUB(NOW(), INTERVAL ${freshMinutes} MINUTE)
-      )
-      AND r.id NOT IN (
-        SELECT ri.rider_id FROM rides ri
-        WHERE ri.rider_id IS NOT NULL
-          AND (
-            ri.status IN ('accepted', 'rider_arrived', 'in_progress')
-            OR (
-              ri.status = 'requested'
-              AND ri.offer_expires_at IS NOT NULL
-              AND ri.offer_expires_at > NOW()
-              AND ri.created_at >= DATE_SUB(NOW(), INTERVAL 8 MINUTE)
-            )
-          )
       )
   `;
   const params = [];
 
+  if (!includeBusy) {
+    sql += ` AND NOT (${BUSY_RIDE_SQL})`;
+  }
+
   if (motoType) {
-    sql += ' AND v.moto_type = ?';
-    params.push(motoType);
+    const mt = String(motoType).toLowerCase();
+    // TEMP / auto vehicles used 'standard' — treat as fuel so Home filter doesn't hide them
+    if (mt === 'fuel') {
+      sql += ` AND (v.moto_type = 'fuel' OR v.moto_type = 'standard' OR v.moto_type IS NULL OR TRIM(v.moto_type) = '')`;
+    } else {
+      sql += ' AND v.moto_type = ?';
+      params.push(mt);
+    }
   }
 
   const excluded = (excludeIds || []).map(Number).filter(Boolean);
@@ -127,8 +215,12 @@ async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, exclude
         Number(row.current_lng)
       );
       const etaSeconds = Math.max(30, Math.round((distanceKm / 20) * 3600));
+      const onTrip = Number(row.on_trip) === 1;
       return {
         ...row,
+        on_trip: onTrip,
+        bookable: !onTrip,
+        duty_status: onTrip ? 'on_trip' : 'available',
         distanceKm: Math.round(distanceKm * 100) / 100,
         etaSeconds,
         etaMinutes: Math.max(1, Math.round(etaSeconds / 60)),
@@ -136,11 +228,18 @@ async function findNearbyRiders(lat, lng, radiusKm = 5, motoType = null, exclude
       };
     })
     .filter((r) => Number.isFinite(r.distanceKm) && r.distanceKm <= radiusKm)
-    .sort((a, b) => a.distanceKm - b.distanceKm);
+    // Available motors first, then nearest
+    .sort((a, b) => {
+      if (a.bookable !== b.bookable) return a.bookable ? -1 : 1;
+      return a.distanceKm - b.distanceKm;
+    });
 
-  const nearest = withDistance.slice(0, 20);
+  const nearest = withDistance.slice(0, 12);
   try {
-    const roadTimes = await durationsToPoint(lat, lng, nearest);
+    const roadTimes = await Promise.race([
+      durationsToPoint(lat, lng, nearest),
+      new Promise((resolve) => setTimeout(() => resolve([]), 2200)),
+    ]);
     nearest.forEach((rider, i) => {
       const road = roadTimes[i];
       if (road?.durationSeconds) {
@@ -290,6 +389,11 @@ async function explainRiderVisibility(riderId) {
   // Admin force-duty riders stay visible without subscription
   if (!forceDuty && !free && !expOk) reasons.push('subscription_expired');
   if (row.busy_ride_id) reasons.push('busy_on_trip');
+  if (!forceDuty && row.last_location_at) {
+    const ageMs = Date.now() - new Date(row.last_location_at).getTime();
+    const maxMs = (Number(GPS_FRESH_MINUTES) || 360) * 60 * 1000;
+    if (Number.isFinite(ageMs) && ageMs > maxMs) reasons.push('stale_gps');
+  }
 
   const visible = reasons.length === 0;
   return {
@@ -304,6 +408,7 @@ async function explainRiderVisibility(riderId) {
     vehicle_id: row.vehicle_id,
     plate_number: row.plate_number,
     busy_ride_id: row.busy_ride_id,
+    admin_force_duty: forceDuty,
     message: visible
       ? 'Passengers nearby can see you and request you.'
       : `Not visible to passengers: ${reasons.join(', ')}`,
@@ -321,6 +426,7 @@ async function updateRiderLocation(riderId, lat, lng) {
 
 function toPublicNearbyRider(r) {
   if (!r) return null;
+  const onTrip = !!r.on_trip || r.duty_status === 'on_trip';
   return {
     rider_id: r.rider_id,
     full_name: r.full_name,
@@ -341,6 +447,10 @@ function toPublicNearbyRider(r) {
     etaRemainderSeconds: r.etaRemainderSeconds,
     etaSource: r.etaSource,
     rating_count: Number(r.rating_count) || 0,
+    is_online: true,
+    on_trip: onTrip,
+    bookable: r.bookable != null ? !!r.bookable : !onTrip,
+    duty_status: onTrip ? 'on_trip' : 'available',
   };
 }
 

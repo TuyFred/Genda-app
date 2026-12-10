@@ -17,6 +17,7 @@ import GendaLogo from './GendaLogo';
 import SocialIconRow from './SocialIconRow';
 import { useLanguage } from '../context/LanguageContext';
 import { appNavigate } from '../utils/nav';
+import { blurActiveWebElement } from '../utils/webA11y';
 
 const DRAWER_WIDTH = Math.min(Dimensions.get('window').width * 0.82, 320);
 
@@ -33,6 +34,7 @@ export default function BurgerMenu({
   const { t } = useLanguage();
 
   useEffect(() => {
+    if (visible) blurActiveWebElement();
     Animated.timing(slide, {
       toValue: visible ? 0 : DRAWER_WIDTH,
       duration: 260,

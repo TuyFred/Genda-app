@@ -27,7 +27,7 @@ import { RWANDA_OVERVIEW, STREET_DELTA } from '../constants/theme';
 import { useWebLayout } from '../hooks/useWebLayout';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
-import { autocompletePlaces, resolvePlace, reverseGeocodeCoords } from '../utils/places';
+import { autocompletePlaces, localAutocomplete, resolvePlace, reverseGeocodeCoords } from '../utils/places';
 import { getPhoneGps, regionFromCoords } from '../utils/gps';
 import { localizedError } from '../utils/errors';
 import { normalizeE164, isValidPhone } from '../utils/phone';
@@ -45,6 +45,7 @@ export default function SendPackageScreen({ navigation }) {
   const { isDesktop } = useWebLayout();
   const mapRef = useRef(null);
   const suggestTimer = useRef(null);
+  const suggestSeq = useRef(0);
 
   const [pickupAddress, setPickupAddress] = useState('');
   const [dropAddress, setDropAddress] = useState('');
@@ -99,16 +100,22 @@ export default function SendPackageScreen({ navigation }) {
     else setDropAddress(text);
     setSuggestFor(which);
     setPicking(which);
+    const q = String(text || '').trim();
+    if (q.length < 2) {
+      setSuggestions([]);
+      if (suggestTimer.current) clearTimeout(suggestTimer.current);
+      return;
+    }
+    const instant = localAutocomplete(q);
+    if (instant.length) setSuggestions(instant);
     if (suggestTimer.current) clearTimeout(suggestTimer.current);
+    const seq = ++suggestSeq.current;
     suggestTimer.current = setTimeout(async () => {
-      if (!text || text.trim().length < 2) {
-        setSuggestions([]);
-        return;
-      }
       const bias = which === 'pickup' ? pickup : drop || pickup;
       const list = await autocompletePlaces(text, bias);
+      if (seq !== suggestSeq.current) return;
       setSuggestions(list || []);
-    }, 180);
+    }, 220);
   };
 
   const chooseSuggestion = async (place) => {
@@ -196,7 +203,7 @@ export default function SendPackageScreen({ navigation }) {
   useEffect(() => {
     if (!pickup || !drop) return undefined;
     runEstimate();
-    const timer = setInterval(() => runEstimate(), 8000);
+    const timer = setInterval(() => runEstimate(), 20000);
     return () => clearInterval(timer);
   }, [pickup?.latitude, pickup?.longitude, drop?.latitude, drop?.longitude, weightKg, runEstimate]);
 

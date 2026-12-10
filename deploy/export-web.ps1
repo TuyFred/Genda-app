@@ -9,14 +9,14 @@ $backend = Join-Path $root 'backend'
 $staging = Join-Path $root 'deploy\UPLOAD-INTO-Genda-app'
 $zipPath = Join-Path $root 'deploy\UPLOAD-INTO-Genda-app.zip'
 $dist = Join-Path $frontend 'dist'
-$ver = '1.5.11'
+$ver = '1.5.28'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 
 Write-Output "=== 1) expo export --platform web ($ver) ==="
 Push-Location $frontend
 $env:EXPO_PUBLIC_API_URL = 'https://api.gnitafrica.com'
 $env:EXPO_PUBLIC_SOCKET_URL = 'https://api.gnitafrica.com'
-# Prefer node→expo CLI (avoids npm spawning /bin/sh on some Windows hosts)
+
 node .\node_modules\expo\bin\cli export --platform web
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'expo export failed' }
 Pop-Location
@@ -116,8 +116,8 @@ Extract the ZIP contents DIRECTLY into Genda-app
 Do NOT leave a nested subfolder.
 
 After upload, hard-refresh the site (Ctrl+Shift+R).
-Health should show version 1.5.8 and index should load
-genda-app.js?v=1.5.8
+Health should show version $ver and index should load
+genda-app.js?v=$ver
 ========================================================
 '@ | Set-Content "$staging\UPLOAD-README.txt" -Encoding UTF8
 

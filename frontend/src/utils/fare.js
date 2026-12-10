@@ -1,23 +1,65 @@
 /**
  * GENDA Rwanda moto fare (cash to rider, GENDA takes 0%).
- * Calibrated to market reference: 7.4 km · ~19 min ≈ 1,460 RWF
- * Formula: base + (km × perKm), then min/max, then round to nearest 10 RWF.
+ *
+ * Aligned with RURA published rates effective 6 April 2026:
+ * - City of Kigali: 59.28 Frw per passenger per km
+ * - Intercity (Mu Ntara): 41.58 Frw per passenger per km
+ * - Short place (≤2 km): 500 RWF only
+ *
+ * Formula: short → 500; else max(500, km × rate), round to nearest 10 RWF.
+ * Detailed route tariffs: www.rura.rw
  */
+
 export function roundCash(amount) {
   return Math.round(Number(amount) / 10) * 10;
 }
 
-export const FARE_BASE = 500;
-export const FARE_RATE_PER_KM = 130;
+export const FARE_BASE = 0;
+export const FARE_RATE_PER_KM = 59.28;
+export const FARE_RATE_INTERCITY = 41.58;
 export const FARE_MINIMUM = 500;
+export const FARE_SHORT_KM = 2;
+export const FARE_SHORT_FARE = 500;
 export const FARE_MAXIMUM = 8000;
-export const FARE_PREVIEW_KMS = [1, 2, 3, 5, 7.4, 8, 10];
+export const FARE_PREVIEW_KMS = [1, 2, 3, 5, 7.4, 8, 10, 15];
 
 /** Package delivery: higher base + weight surcharge (still fair for Kigali). */
 export const PKG_BASE = 700;
 export const PKG_RATE_PER_KM = 140;
 export const PKG_PER_KG = 150;
 export const PKG_MINIMUM = 800;
+
+/** City of Kigali envelope for client-side fare zoning. */
+const KIGALI = {
+  minLat: -2.08,
+  maxLat: -1.86,
+  minLng: 29.98,
+  maxLng: 30.28,
+};
+
+export function isInKigaliCity(latOrPoint, lng) {
+  let latitude;
+  let longitude;
+  if (latOrPoint && typeof latOrPoint === 'object') {
+    latitude = Number(latOrPoint.latitude ?? latOrPoint.lat);
+    longitude = Number(latOrPoint.longitude ?? latOrPoint.lng);
+  } else {
+    latitude = Number(latOrPoint);
+    longitude = Number(lng);
+  }
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return false;
+  return (
+    latitude >= KIGALI.minLat &&
+    latitude <= KIGALI.maxLat &&
+    longitude >= KIGALI.minLng &&
+    longitude <= KIGALI.maxLng
+  );
+}
+
+export function isIntercityTrip(from, to) {
+  if (!from || !to) return false;
+  return !(isInKigaliCity(from) && isInKigaliCity(to));
+}
 
 export function haversineKm(a, b) {
   if (!a || !b) return 0;
@@ -39,13 +81,21 @@ export function previewFare(
   perKm = FARE_RATE_PER_KM,
   minimum = FARE_MINIMUM,
   maxFare = FARE_MAXIMUM,
-  baseFare = FARE_BASE
+  baseFare = FARE_BASE,
+  { shortKm = FARE_SHORT_KM, shortFare = FARE_SHORT_FARE } = {}
 ) {
+  const distance = Math.max(0, Number(km) || 0);
   const rate = Number(perKm) || FARE_RATE_PER_KM;
-  const base = Number(baseFare);
   const min = Number(minimum) || FARE_MINIMUM;
   const max = Number(maxFare) || FARE_MAXIMUM;
-  let price = (Number.isFinite(base) ? base : FARE_BASE) + Number(km) * rate;
+  const base = Number.isFinite(Number(baseFare)) ? Number(baseFare) : FARE_BASE;
+
+  let price;
+  if (distance <= shortKm) {
+    price = shortFare;
+  } else {
+    price = base + distance * rate;
+  }
   if (price < min) price = min;
   if (max > 0 && price > max) price = max;
   return roundCash(price);
@@ -61,32 +111,50 @@ export function previewPackageFare(km, weightKg = 1) {
 
 export function fareFromCoords(from, to) {
   const km = haversineKm(from, to);
+  const intercity = isIntercityTrip(from, to);
+  const perKm = intercity ? FARE_RATE_INTERCITY : FARE_RATE_PER_KM;
   return {
     km,
-    perKm: FARE_RATE_PER_KM,
+    perKm,
     baseFare: FARE_BASE,
-    price: previewFare(km),
+    intercity,
+    price: previewFare(km, perKm),
   };
 }
 
-/** True when server rates are old passenger defaults — use calibrated 500 + 130/km instead. */
+/** True when server rates are pre–April 2026 GENDA defaults — use RURA 59.28/km instead. */
 export function isLegacyPassengerRate(perKm, baseFare = FARE_BASE) {
   const rate = Number(perKm);
   const base = Number(baseFare);
-  return [0, 400, 500].includes(base) && [100, 120, 125].includes(rate);
+  return (
+    [0, 400, 500].includes(base) &&
+    [100, 117, 120, 125, 130, 150, 200].includes(rate)
+  );
 }
 
 /**
  * Passenger moto fare from estimate payload (road km preferred).
- * Always fair Rwanda cash: 500 + 130×km → ~1,460 RWF for 7.4 km.
+ * Short ≤2 km → 500 RWF; else RURA Kigali 59.28/km or intercity 41.58/km.
  */
-export function resolvePassengerFare({ km, perKm, baseFare, minimumFare, maxFare, serverPrice } = {}) {
+export function resolvePassengerFare({
+  km,
+  perKm,
+  baseFare,
+  minimumFare,
+  maxFare,
+  serverPrice,
+  intercity,
+  from,
+  to,
+} = {}) {
   const distance = Math.max(0, Number(km) || 0);
+  const tripIntercity =
+    intercity != null ? !!intercity : from && to ? isIntercityTrip(from, to) : false;
   const legacy = isLegacyPassengerRate(perKm, baseFare);
-  const rate = legacy || !Number(perKm) ? FARE_RATE_PER_KM : Number(perKm);
+  const defaultRate = tripIntercity ? FARE_RATE_INTERCITY : FARE_RATE_PER_KM;
+  const rate = legacy || !Number(perKm) ? defaultRate : Number(perKm);
   const base = legacy || !Number.isFinite(Number(baseFare)) ? FARE_BASE : Number(baseFare);
   const price = previewFare(distance, rate, minimumFare, maxFare, base);
-  // If server already matches market formula, keep it; otherwise prefer calibrated price
   const server = serverPrice != null ? Number(serverPrice) : null;
   const finalPrice =
     server != null && !legacy && Math.abs(server - price) <= 20 ? roundCash(server) : price;
@@ -95,5 +163,6 @@ export function resolvePassengerFare({ km, perKm, baseFare, minimumFare, maxFare
     price: finalPrice,
     perKm: rate,
     baseFare: base,
+    intercity: tripIntercity,
   };
 }

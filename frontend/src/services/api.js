@@ -139,7 +139,7 @@ export const rideApi = {
 
 export const riderApi = {
   /** Wide default radius so On-duty motors across Kigali still appear on APK. */
-  nearby: (lat, lng, motoType, radius = 80) =>
+  nearby: (lat, lng, motoType, radius = 250) =>
     api.get('/riders/nearby', {
       params: { lat, lng, radius, moto_type: motoType || undefined },
     }),
@@ -198,11 +198,27 @@ export const uploadApi = {
     api.post('/uploads/rider-doc', await buildUploadForm(asset, { kind }), UPLOAD_TIMEOUT),
 };
 
+/** Soft-disable spam when older deploys lack this route (404). Reset on next app load. */
+let riderInboxMissing = false;
+
 export const deliveryApi = {
   estimate: (data) => api.post('/deliveries/estimate', data),
   create: (data) => api.post('/deliveries', data),
   mine: () => api.get('/deliveries/mine'),
-  riderInbox: () => api.get('/deliveries/rider-inbox'),
+  riderInbox: async () => {
+    if (riderInboxMissing) {
+      return { data: { success: true, data: { deliveries: [] } } };
+    }
+    try {
+      return await api.get('/deliveries/rider-inbox');
+    } catch (err) {
+      if (err?.response?.status === 404) {
+        riderInboxMissing = true;
+        return { data: { success: true, data: { deliveries: [] } } };
+      }
+      throw err;
+    }
+  },
   updateStatus: (id, data) => api.patch(`/deliveries/${id}/status`, data),
 };
 
@@ -314,6 +330,7 @@ export const mapsApi = {
   autocomplete: (input, bias) =>
     api.get('/maps/autocomplete', {
       params: { input, lat: bias?.lat || bias?.latitude, lng: bias?.lng || bias?.longitude },
+      timeout: 9000,
     }),
   placeDetails: (place_id) => api.get('/maps/place', { params: { place_id }, timeout: 8000 }),
   geocode: (address) => api.get('/maps/geocode', { params: { address }, timeout: 8000 }),

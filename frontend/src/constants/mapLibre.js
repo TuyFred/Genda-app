@@ -23,8 +23,11 @@ export const OPENFREEMAP_STYLES = {
   bright: 'https://tiles.openfreemap.org/styles/bright',
 };
 
-/** Bright = friendlier streets + place labels in Kigali; soft GENDA blue tint after load */
-export const GENDA_STYLE_URL = OPENFREEMAP_STYLES.bright;
+/**
+ * Positron = flat streets/labels, no terrain/DEM (avoids MapLibre "Expected number, found null").
+ * Liberty is a secondary option; Bright's terrain source is avoided.
+ */
+export const GENDA_STYLE_URL = OPENFREEMAP_STYLES.positron;
 
 /** Raster fallback if WebGL / vector tiles fail */
 export const GENDA_RASTER_STYLE = {

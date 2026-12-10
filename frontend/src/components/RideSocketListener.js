@@ -388,7 +388,8 @@ export default function RideSocketListener() {
     };
     if (rider?.id) {
       pollInbox();
-      pollTimer = setInterval(pollInbox, 2500);
+      // Soft poll — sockets deliver ride:new; avoid HTTP2 spam on cPanel
+      pollTimer = setInterval(pollInbox, 10000);
     }
 
     return () => {

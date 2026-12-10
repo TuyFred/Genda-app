@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Modal, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Colors } from '../constants/brand';
 import GendaLogo from './GendaLogo';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { blurActiveWebElement } from '../utils/webA11y';
 
 function welcomeCopy(t, user, rider) {
   const name = user?.full_name?.split(' ')[0] || t('appName');
@@ -40,6 +41,9 @@ function welcomeCopy(t, user, rider) {
 export default function WelcomeModal() {
   const { user, rider, welcomeVisible, dismissWelcome } = useAuth();
   const { t } = useLanguage();
+  useEffect(() => {
+    if (welcomeVisible) blurActiveWebElement();
+  }, [welcomeVisible]);
   if (!user || !welcomeVisible) return null;
 
   const { title, body } = welcomeCopy(t, user, rider);

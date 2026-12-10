@@ -8,6 +8,8 @@ let resetTimer = null;
 let lastResetAt = 0;
 let failStreak = 0;
 let pausedUntil = 0;
+/** After a dead sid (400), next connect must not reuse the Manager. */
+let forceNewNext = false;
 /** Synced from AuthContext / persistToken — never read AsyncStorage in the handshake. */
 let cachedAuthToken = '';
 /** Bumped on every new connection so screens can re-bind listeners. */
@@ -44,6 +46,7 @@ export function setSocketAuthToken(token) {
   cachedAuthToken = next;
   failStreak = 0;
   pausedUntil = 0;
+  forceNewNext = true;
   if (socket) {
     disconnectSocket({ wipeListeners: true });
   }
@@ -77,19 +80,30 @@ function bindPageLifecycle() {
   });
 }
 
+function isDeadSessionError(err) {
+  const msg = String(err?.message || err || '');
+  const desc = String(err?.description || err?.context || err?.data || '');
+  const type = String(err?.type || '');
+  const blob = `${msg} ${desc} ${type}`;
+  return /400|Session ID unknown|Invalid session|xhr poll error|transport error|404|Forbidden/i.test(
+    blob
+  );
+}
+
 /** Rare recreate — long debounce so we never storm the server with new sids. */
 export function softResetSocket(reason = 'reset') {
   const now = Date.now();
-  // Back off hard when cPanel workers return 404 / timeouts
-  const minGap = failStreak >= 3 ? 20000 : 10000;
+  // Back off hard when cPanel workers return 400 / dead sessions
+  const minGap = failStreak >= 3 ? 25000 : failStreak >= 1 ? 12000 : 8000;
   if (now - lastResetAt < minGap) return;
   lastResetAt = now;
   if (resetTimer) {
     clearTimeout(resetTimer);
     resetTimer = null;
   }
+  forceNewNext = true;
   disconnectSocket({ wipeListeners: false });
-  const delay = failStreak >= 3 ? 5000 : 1500;
+  const delay = failStreak >= 4 ? 12000 : failStreak >= 2 ? 6000 : 2000;
   resetTimer = setTimeout(() => {
     resetTimer = null;
     if (cachedAuthToken && Date.now() >= pausedUntil) getSocket();
@@ -106,14 +120,12 @@ export function hardResetSocket(reason = 'reset') {
 
 function noteSocketFailure(err) {
   failStreak += 1;
-  const msg = String(err?.message || err || '');
-  // Pause reconnects when the host is timing out or returning dead sessions
-  if (
-    failStreak >= 4 ||
-    /timeout|404|Session ID unknown|Invalid session|xhr poll error|Network Error/i.test(msg)
-  ) {
-    pausedUntil = Date.now() + Math.min(60000, 8000 * failStreak);
+  const dead = isDeadSessionError(err);
+  // Pause reconnects when the host returns dead sessions (cPanel multi-worker 400)
+  if (dead || failStreak >= 3) {
+    pausedUntil = Date.now() + Math.min(90000, 10000 * Math.max(1, failStreak));
   }
+  if (dead) forceNewNext = true;
 }
 
 function attachTransportGuards(s) {
@@ -128,37 +140,73 @@ function attachTransportGuards(s) {
 
   s.on('connect_error', (err) => {
     noteSocketFailure(err);
-    const msg = String(err?.message || err || '');
-    if (/Session ID unknown|Invalid session|xhr poll error|404/i.test(msg)) {
+    if (isDeadSessionError(err)) {
+      // Stop Manager auto-reconnect storm; we schedule a clean forceNew ourselves
+      try {
+        s.io?.reconnecting && (s.io._reconnecting = false);
+        s.disconnect();
+      } catch {
+        /* ignore */
+      }
       softResetSocket('session-dead');
     }
+  });
+
+  s.on('disconnect', (reason) => {
+    if (/io server disconnect|ping timeout|transport close|transport error/i.test(String(reason))) {
+      noteSocketFailure(reason);
+      softResetSocket(`disconnect:${reason}`);
+    }
+  });
+
+  try {
+    const engine = manager.engine;
+    if (engine && !engine.__gendaEngineGuard) {
+      engine.__gendaEngineGuard = true;
+      engine.on('error', (err) => {
+        noteSocketFailure(err);
+        if (isDeadSessionError(err)) softResetSocket('engine-error');
+      });
+    }
+  } catch {
+    /* ignore */
+  }
+
+  manager.on('error', (err) => {
+    noteSocketFailure(err);
+    if (isDeadSessionError(err)) softResetSocket('manager-error');
   });
 }
 
 export function getSocket() {
   bindPageLifecycle();
   if (Date.now() < pausedUntil) {
-    // Return a disconnected stub-like existing socket or create one without auto-connect spam
     if (socket) return socket;
   }
   if (!socket) {
+    const useForceNew = forceNewNext;
+    forceNewNext = false;
     socket = io(SOCKET_URL, {
       path: '/socket.io',
       transports: ['polling'],
       upgrade: false,
-      forceNew: false,
+      forceNew: useForceNew,
+      multiplex: !useForceNew,
       rememberUpgrade: false,
       autoConnect: !!cachedAuthToken && Date.now() >= pausedUntil,
+      // Manual recovery via softResetSocket — avoids 400 reconnect loops on cPanel
       reconnection: true,
-      reconnectionAttempts: 4,
-      reconnectionDelay: 2500,
-      reconnectionDelayMax: 30000,
-      timeout: 12000,
+      reconnectionAttempts: 2,
+      reconnectionDelay: 4000,
+      reconnectionDelayMax: 45000,
+      randomizationFactor: 0.4,
+      timeout: 14000,
       withCredentials: false,
       auth: (cb) => {
         cb({ token: cachedAuthToken || '' });
       },
-      query: cachedAuthToken ? { token: cachedAuthToken } : {},
+      // Auth via handshake packet only — query token made sid/400 noise louder on cPanel
+      query: {},
     });
     attachTransportGuards(socket);
     bumpGeneration();
@@ -166,8 +214,9 @@ export function getSocket() {
     try {
       if (socket.io?.opts) {
         socket.io.opts.auth = { token: cachedAuthToken };
-        socket.io.opts.query = { token: cachedAuthToken };
+        socket.io.opts.query = {};
       }
+      socket.auth = { token: cachedAuthToken };
       socket.connect();
     } catch {
       softResetSocket('connect-throw');
@@ -183,8 +232,15 @@ export function disconnectSocket({ wipeListeners = true } = {}) {
         socket.removeAllListeners();
         socket.io?.removeAllListeners?.();
         if (socket.io) socket.io.__gendaGuards = false;
+        if (socket.io?.engine) socket.io.engine.__gendaEngineGuard = false;
       }
       socket.disconnect();
+      // Close underlying Manager so the next getSocket() cannot reuse a dead sid
+      try {
+        socket.close?.();
+      } catch {
+        /* ignore */
+      }
     } catch {
       /* ignore */
     }

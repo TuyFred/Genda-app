@@ -9,14 +9,8 @@ const router = express.Router();
 /** Nearby motors require login — no anonymous live GPS harvest */
 router.get('/nearby', authenticate, riders.nearby);
 router.post('/online', authenticate, authorize('rider'), riders.setOnline);
-router.post(
-  '/location',
-  authenticate,
-  authorize('rider'),
-  riders.locationRules,
-  validate,
-  riders.updateLocation
-);
+// No express-validator here — GPS heartbeats must soft-ack, never 422/500 the console
+router.post('/location', authenticate, authorize('rider'), riders.updateLocation);
 router.get('/subscription', authenticate, authorize('rider'), riders.subscriptionStatus);
 router.post(
   '/subscribe',

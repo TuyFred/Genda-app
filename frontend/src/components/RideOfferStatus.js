@@ -20,7 +20,7 @@ function Avatar({ uri, name, size = 88 }) {
   );
 }
 
-function CountdownRing({ seconds, total = 600 }) {
+function CountdownRing({ seconds, total = 120 }) {
   const mm = String(Math.floor(Math.max(0, seconds) / 60)).padStart(2, '0');
   const ss = String(Math.max(0, seconds) % 60).padStart(2, '0');
   const pct = Math.max(0, Math.min(1, seconds / Math.max(1, total)));
@@ -62,7 +62,7 @@ export default function RideOfferStatus({
   etaLabel,
   distanceLabel,
   offerSecondsLeft,
-  offerTotalSeconds = 600,
+  offerTotalSeconds = 120,
   onChooseAnother,
   onCancel,
   cancelBusy = false,

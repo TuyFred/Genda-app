@@ -177,11 +177,14 @@ export default function AdminDashboardScreen({ navigation, route }) {
   const liveMapRef = useRef(null);
   const listScrollRef = useRef(null);
   const [priceForm, setPriceForm] = useState({
-    base_fare: '500',
-    per_km: '130',
+    base_fare: '0',
+    per_km: '59.28',
+    per_km_intercity: '41.58',
     minimum_fare: '500',
+    short_trip_km: '2',
+    short_trip_fare: '500',
     night_fee_percent: '5',
-    max_fare: '5000',
+    max_fare: '8000',
     night_start_hour: '1',
     night_end_hour: '5',
   });
@@ -216,11 +219,14 @@ export default function AdminDashboardScreen({ navigation, route }) {
     setPricing(pr);
     if (pr) {
       setPriceForm({
-        base_fare: String(pr.base_fare ?? 500),
-        per_km: String(pr.per_km ?? 130),
+        base_fare: String(pr.base_fare ?? 0),
+        per_km: String(pr.per_km ?? 59.28),
+        per_km_intercity: String(pr.per_km_intercity ?? 41.58),
         minimum_fare: String(pr.minimum_fare ?? 500),
+        short_trip_km: String(pr.short_trip_km ?? 2),
+        short_trip_fare: String(pr.short_trip_fare ?? 500),
         night_fee_percent: String(pr.night_fee_percent ?? 5),
-        max_fare: String(pr.max_fare ?? 5000),
+        max_fare: String(pr.max_fare ?? 8000),
         night_start_hour: String(pr.night_start_hour ?? 1),
         night_end_hour: String(pr.night_end_hour ?? 5),
       });
@@ -2401,8 +2407,11 @@ export default function AdminDashboardScreen({ navigation, route }) {
               <Text style={styles.meta}>{t('onlyAdminPricing')}</Text>
             )}
             {[
+              ['per_km', t('perKm') || 'Price per km — Kigali (RWF)'],
+              ['per_km_intercity', t('perKmIntercity') || 'Price per km — Intercity (RWF)'],
+              ['short_trip_km', t('shortTripKm') || 'Short trip max km'],
+              ['short_trip_fare', t('shortTripFare') || 'Short trip fare (RWF)'],
               ['base_fare', t('baseFare')],
-              ['per_km', t('perKm')],
               ['minimum_fare', t('minimumFare')],
               ['max_fare', t('maxFare')],
               ['night_fee_percent', t('nightFeePercent')],
@@ -2431,9 +2440,28 @@ export default function AdminDashboardScreen({ navigation, route }) {
                     priceForm.per_km,
                     priceForm.minimum_fare,
                     priceForm.max_fare,
-                    priceForm.base_fare
+                    priceForm.base_fare,
+                    {
+                      shortKm: Number(priceForm.short_trip_km) || 2,
+                      shortFare: Number(priceForm.short_trip_fare) || 500,
+                    }
                   )}{' '}
                   RWF
+                  <Text style={{ color: '#64748B', fontWeight: '600' }}>
+                    {' '}
+                    / intercity{' '}
+                    {previewFare(
+                      km,
+                      priceForm.per_km_intercity,
+                      priceForm.minimum_fare,
+                      priceForm.max_fare,
+                      priceForm.base_fare,
+                      {
+                        shortKm: Number(priceForm.short_trip_km) || 2,
+                        shortFare: Number(priceForm.short_trip_fare) || 500,
+                      }
+                    )}
+                  </Text>
                 </Text>
               </View>
             ))}
@@ -2445,7 +2473,10 @@ export default function AdminDashboardScreen({ navigation, route }) {
                     await adminApi.updatePricing({
                       base_fare: Number(priceForm.base_fare),
                       per_km: Number(priceForm.per_km),
+                      per_km_intercity: Number(priceForm.per_km_intercity),
                       minimum_fare: Number(priceForm.minimum_fare),
+                      short_trip_km: Number(priceForm.short_trip_km),
+                      short_trip_fare: Number(priceForm.short_trip_fare),
                       max_fare: Number(priceForm.max_fare),
                       night_fee_percent: Number(priceForm.night_fee_percent),
                       night_start_hour: Number(priceForm.night_start_hour),

@@ -39,8 +39,8 @@ export function riderIsOnline(rider) {
   return Number(rider?.is_online) === 1;
 }
 
-/** Fresh GPS pin so passengers can find this rider on the map (matches server 120 min). */
-export function riderHasFreshGps(rider, maxAgeMs = 120 * 60 * 1000) {
+/** Fresh GPS pin so passengers can find this rider on the map (matches server 360 min). */
+export function riderHasFreshGps(rider, maxAgeMs = 360 * 60 * 1000) {
   const lat = Number(rider?.current_lat);
   const lng = Number(rider?.current_lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;

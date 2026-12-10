@@ -69,7 +69,7 @@ export default function RegisterScreen({ navigation }) {
         scrollInputIntoView(scrollRef, focusedRef.current, {
           keyboardHeight: h,
           topGap: 16,
-          aboveKeyboard: 170,
+          aboveKeyboard: 240,
         });
       }
     });
@@ -90,7 +90,7 @@ export default function RegisterScreen({ navigation }) {
     scrollInputIntoView(scrollRef, fieldRefs[key], {
       keyboardHeight: kbHeight,
       topGap: 16,
-      aboveKeyboard: 170,
+      aboveKeyboard: 240,
     });
   };
 
@@ -113,7 +113,7 @@ export default function RegisterScreen({ navigation }) {
       scrollInputIntoView(scrollRef, fieldRefs[first], {
         keyboardHeight: kbHeight,
         topGap: 16,
-        aboveKeyboard: 170,
+        aboveKeyboard: 240,
       });
     }
     return { ok: Object.keys(next).length === 0, phone, missing: next };

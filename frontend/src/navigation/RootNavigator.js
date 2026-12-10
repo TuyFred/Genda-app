@@ -11,6 +11,7 @@ import { Colors } from '../constants/brand';
 import { navigationRef } from './navigationRef';
 import { useWebLayout } from '../hooks/useWebLayout';
 import WebSideNav from '../components/web/WebSideNav';
+import { blurActiveWebElement } from '../utils/webA11y';
 
 import OnboardingScreen, { ONBOARD_DONE_KEY } from '../screens/OnboardingScreen';
 import LandingHomeScreen from '../screens/LandingHomeScreen';
@@ -106,7 +107,8 @@ function PassengerTabs() {
             tabBarStyle,
             tabBarActiveTintColor: Colors.primary,
             tabBarInactiveTintColor: Colors.muted,
-            tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
+            tabBarLabelStyle: { fontSize: 10, fontWeight: '700' },
+            tabBarAllowFontScaling: false,
             lazy: true,
           }}
         >
@@ -134,6 +136,7 @@ function PassengerTabs() {
             component={SafeBookRideScreen}
             options={{
               title: t('book'),
+              tabBarLabel: t('book'),
               tabBarIcon: ({ focused }) => <TabIcon name="motorcycle" focused={focused} />,
               tabBarStyle,
             }}
@@ -309,11 +312,16 @@ export default function RootNavigator() {
   }
 
   return (
-    <NavigationContainer ref={navigationRef} linking={linking} documentTitle={{
-      enabled: Platform.OS === 'web',
-      formatter: (options, route) =>
-        options?.title ? `${options.title} · GENDA` : 'GENDA — Safe. Fast. Nearby.',
-    }}>
+    <NavigationContainer
+      ref={navigationRef}
+      linking={linking}
+      onStateChange={blurActiveWebElement}
+      documentTitle={{
+        enabled: Platform.OS === 'web',
+        formatter: (options, route) =>
+          options?.title ? `${options.title} · GENDA` : 'GENDA — Safe. Fast. Nearby.',
+      }}
+    >
       <Stack.Navigator
         key={
           user

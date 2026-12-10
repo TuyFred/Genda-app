@@ -16,7 +16,7 @@ const { sqlDateFilter, parseRouteCoordinates, formatPhoneDisplay, haversineKm } 
 const { enforceRiderEligibility } = require('../services/riderEligibilityService');
 const { buildReport, sendReport } = require('../services/reportService');
 const { GPS_FRESH_MINUTES } = require('../constants/riderPresence');
-const { releaseStuckOffers } = require('../services/riderOnlineService');
+const { releaseStuckOffers, ensureActiveVehicle } = require('../services/riderOnlineService');
 
 const {
   validateStatusTransition,
@@ -137,6 +137,12 @@ const bookRules = [
 const offerRules = [body('rider_id').isInt()];
 
 async function assertRiderAvailable(riderId, excludeRideId = null) {
+  // Free stuck offers/trips so On-duty riders are bookable again.
+  try {
+    await releaseStuckOffers(riderId);
+  } catch {
+    /* best-effort */
+  }
   // Use MySQL NOW() for GPS freshness — same clock as findNearbyRiders.
   // JS Date parsing of MySQL datetimes caused false "stale GPS" 409s on cPanel.
   const [rider] = await query(
@@ -189,7 +195,22 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
     );
   }
 
-  if (Number(rider.is_online) !== 1 || !verifiedOrForced || !rider.vehicle_id) {
+  if (Number(rider.is_online) !== 1 || !verifiedOrForced) {
+    return {
+      ok: false,
+      reason: 'This rider is offline or not ready. Choose another nearby rider.',
+      code: 'rider_offline',
+    };
+  }
+  if (!rider.vehicle_id) {
+    try {
+      const vehicle = await ensureActiveVehicle(riderId);
+      rider.vehicle_id = vehicle?.id || null;
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!rider.vehicle_id) {
     return {
       ok: false,
       reason: 'This rider is offline or not ready. Choose another nearby rider.',
@@ -204,11 +225,18 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
     };
   }
   if (!Number(rider.gps_fresh)) {
-    return {
-      ok: false,
-      reason: 'This rider GPS is stale — they may be offline. Choose another nearby rider.',
-      code: 'rider_stale_gps',
-    };
+    // Force-duty / clearly online riders with a pin: refresh age so book matches nearby.
+    if (forceDuty || Number(rider.is_online) === 1) {
+      await query('UPDATE riders SET last_location_at = NOW() WHERE id = ?', [riderId]).catch(
+        () => {}
+      );
+    } else {
+      return {
+        ok: false,
+        reason: 'This rider GPS is stale — they may be offline. Choose another nearby rider.',
+        code: 'rider_stale_gps',
+      };
+    }
   }
   const busySql = excludeRideId
     ? `SELECT id, status, passenger_id, offer_expires_at FROM rides
@@ -249,10 +277,26 @@ async function assertRiderAvailable(riderId, excludeRideId = null) {
 
 async function emitTargetedOffer(io, ride, preferredRiderId) {
   if (!io || !ride || !preferredRiderId) return;
+  let passengerName = ride.passenger_name;
+  let passengerPhone = ride.passenger_phone;
+  if ((!passengerName || !passengerPhone) && ride.passenger_id) {
+    try {
+      const [pu] = await query('SELECT full_name, phone FROM users WHERE id = ?', [
+        ride.passenger_id,
+      ]);
+      passengerName = passengerName || pu?.full_name;
+      passengerPhone = passengerPhone || pu?.phone;
+    } catch {
+      /* ignore */
+    }
+  }
   const payload = {
     ...ride,
+    passenger_name: passengerName || ride.passenger_name || null,
+    passenger_phone: passengerPhone || ride.passenger_phone || null,
     offer_expires_at: ride.offer_expires_at,
     targeted: true,
+    offer_event: 'offered',
   };
   io.to(`ride:${ride.id}`).emit('ride:updated', payload);
   io.to(`rider:${preferredRiderId}`).emit('ride:new', payload);
@@ -903,7 +947,11 @@ async function myStats(req, res) {
           cancelled_trips: Number(totals.cancelled_trips || 0),
           total_distance_km: Number(totals.total_distance_km || 0),
           total_fare_rwf: Number(totals.total_fare_rwf || 0),
+          // Cash collected outside GENDA (recorded when each trip ends)
           total_earnings: Number(rider.total_earnings || 0),
+          cash_outside_rwf: Number(totals.total_fare_rwf || 0),
+          payment_note:
+            'Fares are paid to you outside GENDA (cash / MoMo). Each completed trip adds the fare to your earnings record.',
           rating_avg: Number(rider.rating_avg || 0),
           places_visited: places.length,
           favorite_destination: favDest?.place || null,
@@ -1225,6 +1273,9 @@ async function updateStatus(req, res) {
     if (status === 'completed') {
       updates.push('completed_at = NOW()');
       updates.push('final_price = estimated_price');
+      // Fare is cash / MoMo outside GENDA — record for rider earnings only
+      updates.push("payment_method = 'cash'");
+      updates.push("payment_status = 'cash_outside'");
       updates.push(
         'actual_duration_seconds = TIMESTAMPDIFF(SECOND, COALESCE(started_at, accepted_at, created_at), NOW())'
       );
@@ -1318,10 +1369,12 @@ async function updateStatus(req, res) {
     }
 
     if (status === 'completed' && ride.rider_id) {
+      const cashFare = Number(ride.estimated_price) || 0;
+      // Rider money record: cash paid away (not collected in-app)
       await query(
         `UPDATE riders SET total_rides = total_rides + 1, total_earnings = total_earnings + ?
          WHERE id = ?`,
-        [ride.estimated_price, ride.rider_id]
+        [cashFare, ride.rider_id]
       );
       try {
         // Keep original planned route for admin history, then store actual GPS trail
@@ -1364,9 +1417,14 @@ async function updateStatus(req, res) {
       await notifyUser(
         ride.passenger_id,
         doneMail.subject,
-        `Fare to pay rider: ${ride.estimated_price} RWF (pay directly — cash, MoMo, or other)`,
+        `Fare to pay rider: ${ride.estimated_price} RWF (pay directly — cash, MoMo, or other). GENDA does not take payment.`,
         'trip_completed',
-        { ride_id: ride.id, fare_to_pay_rider: ride.estimated_price },
+        {
+          ride_id: ride.id,
+          fare_to_pay_rider: ride.estimated_price,
+          payment_method: 'cash',
+          payment_status: 'cash_outside',
+        },
         doneMail.html
       );
       if (riderProfile) {
@@ -1378,9 +1436,14 @@ async function updateStatus(req, res) {
         await notifyUser(
           riderProfile.user_id,
           riderMail.subject,
-          `Passenger should pay you ${ride.estimated_price} RWF directly (cash, MoMo, or other)`,
+          `Cash fare recorded: ${ride.estimated_price} RWF — passenger pays you outside GENDA (cash/MoMo). Added to your earnings.`,
           'trip_completed',
-          { ride_id: ride.id },
+          {
+            ride_id: ride.id,
+            cash_fare_rwf: ride.estimated_price,
+            payment_method: 'cash',
+            payment_status: 'cash_outside',
+          },
           riderMail.html
         );
       }
@@ -1481,7 +1544,9 @@ async function updateStatus(req, res) {
           payment_note: PAY_NOTE,
         },
       },
-      status === 'completed' ? 'Trip completed — pay the rider directly' : 'Ride status updated'
+      status === 'completed'
+        ? 'Trip completed — cash fare recorded for the rider (pay outside GENDA)'
+        : 'Ride status updated'
     );
   } catch (err) {
     console.error('updateStatus error', err);

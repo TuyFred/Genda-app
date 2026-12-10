@@ -15,6 +15,7 @@ import { Colors } from '../constants/brand';
 import GendaLogo from './GendaLogo';
 import { useLanguage } from '../context/LanguageContext';
 import { confirmAction } from '../utils/confirm';
+import { blurActiveWebElement } from '../utils/webA11y';
 
 const GREEN = '#16A34A';
 
@@ -39,6 +40,10 @@ export default function RideEventModal({ event, onDismiss }) {
   const [busy, setBusy] = useState(null);
   const [tick, setTick] = useState(Date.now());
   const actionLock = useRef(false);
+
+  useEffect(() => {
+    if (event) blurActiveWebElement();
+  }, [event?.id]);
 
   useEffect(() => {
     if (!event?.offer_expires_at) return undefined;
@@ -128,10 +133,10 @@ export default function RideEventModal({ event, onDismiss }) {
           {left != null ? (
             <View style={styles.offerTimer}>
               <Text style={styles.offerTimerText}>{formatMmSs(left)}</Text>
-              <Text style={styles.offerTimerHint}>{t('respondWithin10Min')}</Text>
+              <Text style={styles.offerTimerHint}>{t('respondWithin2Min')}</Text>
             </View>
           ) : (
-            <Text style={styles.offerTimerHint}>{t('respondWithin10Min')}</Text>
+            <Text style={styles.offerTimerHint}>{t('respondWithin2Min')}</Text>
           )}
           <View style={styles.offerCard}>
             <Text style={styles.tripLine}>

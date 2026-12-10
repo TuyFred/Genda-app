@@ -10,7 +10,7 @@ export default {
   expo: {
     name: 'GENDA',
     slug: 'genda',
-    version: '1.2.3',
+    version: '1.2.4',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
@@ -31,7 +31,7 @@ export default {
     ios: {
       supportsTablet: true,
       bundleIdentifier: 'rw.genda.app',
-      buildNumber: '1',
+      buildNumber: '2',
       infoPlist: {
         NSLocationWhenInUseUsageDescription:
           'GENDA needs your phone GPS to find nearby moto riders and show your live location on the map.',
@@ -50,16 +50,19 @@ export default {
     },
     android: {
       package: 'rw.genda.app',
-      versionCode: 40,
+      versionCode: 41,
       softwareKeyboardLayoutMode: 'resize',
       permissions: [
         'ACCESS_COARSE_LOCATION',
         'ACCESS_FINE_LOCATION',
+        'FOREGROUND_SERVICE',
+        'FOREGROUND_SERVICE_LOCATION',
         'CAMERA',
         'POST_NOTIFICATIONS',
       ],
       // Photo/video gallery access is not needed: Android Photo Picker + Camera only.
       // Blocking these avoids Play Console "photo and video permissions" declaration errors.
+      // Keep ACCESS_BACKGROUND_LOCATION blocked (Play policy); use foreground service for live trip GPS.
       blockedPermissions: [
         'com.google.android.gms.permission.AD_ID',
         'ACCESS_BACKGROUND_LOCATION',
@@ -105,12 +108,17 @@ export default {
         'expo-location',
         {
           locationAlwaysAndWhenInUsePermission:
-            'GENDA uses your phone GPS so passengers can track your moto live on the map.',
+            'GENDA uses your phone GPS so passengers can track your moto live on the map while you are On duty or on a trip.',
           locationWhenInUsePermission:
             'GENDA needs your phone GPS to find nearby moto riders and show your live location on the map.',
           isAndroidBackgroundLocationEnabled: false,
           isIosBackgroundLocationEnabled: false,
-          isAndroidForegroundServiceEnabled: false,
+          isAndroidForegroundServiceEnabled: true,
+          foregroundService: {
+            notificationTitle: 'GENDA',
+            notificationBody: 'Live GPS on — passengers can track your moto.',
+            notificationColor: '#0A2A6B',
+          },
         },
       ],
       [

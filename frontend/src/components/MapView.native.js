@@ -84,23 +84,32 @@ const MapView = forwardRef(function MapView(
   useImperativeHandle(ref, () => ({
     animateToRegion: (next) => {
       if (!next) return;
+      const lat = Number(next.latitude);
+      const lng = Number(next.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
       const zoom = regionToZoom(next);
-      run(
-        `window.GendaMap&&window.GendaMap.setView(${Number(next.latitude)},${Number(next.longitude)},${zoom},true)`
-      );
+      run(`window.GendaMap&&window.GendaMap.setView(${lat},${lng},${zoom},true)`);
     },
     fitToCoordinates: (coords) => {
       if (!coords?.length) return;
-      run(`window.GendaMap&&window.GendaMap.fit(${JSON.stringify(coords)})`);
+      const clean = coords
+        .map((c) => ({
+          latitude: Number(c?.latitude),
+          longitude: Number(c?.longitude),
+        }))
+        .filter((c) => Number.isFinite(c.latitude) && Number.isFinite(c.longitude));
+      if (!clean.length) return;
+      run(`window.GendaMap&&window.GendaMap.fit(${JSON.stringify(clean)})`);
     },
   }));
 
   useEffect(() => {
     if (!ready || !region) return;
+    const lat = Number(region.latitude);
+    const lng = Number(region.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     const zoom = regionToZoom(region);
-    run(
-      `window.GendaMap&&window.GendaMap.setView(${Number(region.latitude)},${Number(region.longitude)},${zoom},false)`
-    );
+    run(`window.GendaMap&&window.GendaMap.setView(${lat},${lng},${zoom},false)`);
   }, [region?.latitude, region?.longitude, region?.latitudeDelta, ready, run]);
 
   useEffect(() => {

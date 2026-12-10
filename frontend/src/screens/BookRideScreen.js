@@ -29,7 +29,13 @@ import { Colors } from '../constants/brand';
 import { RWANDA_OVERVIEW, STREET_DELTA } from '../constants/theme';
 import { useWebLayout } from '../hooks/useWebLayout';
 import { useLanguage } from '../context/LanguageContext';
-import { autocompletePlaces, resolvePlace, reverseGeocodeCoords, reverseGeocodeDetails } from '../utils/places';
+import {
+  autocompletePlaces,
+  localAutocomplete,
+  resolvePlace,
+  reverseGeocodeCoords,
+  reverseGeocodeDetails,
+} from '../utils/places';
 import {
   ensurePhoneGps,
   getPhoneGps,
@@ -45,6 +51,8 @@ import TripRoutePopup from '../components/TripRoutePopup';
 import { FARE_BASE, FARE_RATE_PER_KM, haversineKm, resolvePassengerFare } from '../utils/fare';
 import { hapticError, hapticMedium, hapticSuccess } from '../ui';
 import { fetchMotoRoute } from '../utils/roadLine';
+import { scrollInputIntoView } from '../utils/formScroll';
+import { isFiniteCoord, toLatLng } from '../utils/safeCoords';
 
 const BOOK_GREEN = '#16A34A';
 const ROUTE_BLUE = '#2563EB';
@@ -95,9 +103,15 @@ export default function BookRideScreen({ navigation, route }) {
   const [travelSeconds, setTravelSeconds] = useState(null);
   const [roadFare, setRoadFare] = useState(null);
   const suggestTimer = useRef(null);
+  const suggestSeq = useRef(0);
   const routeGen = useRef(0);
   const pickingRef = useRef(picking);
   const pickupRef = useRef(pickup);
+  const sheetScrollRef = useRef(null);
+  const pickupInputRef = useRef(null);
+  const dropInputRef = useRef(null);
+  const focusedInputRef = useRef(null);
+  const [kbHeight, setKbHeight] = useState(0);
   const dropRef = useRef(drop);
   const pickupManualRef = useRef(false);
   const skipMapPress = useRef(false);
@@ -109,6 +123,27 @@ export default function BookRideScreen({ navigation, route }) {
   const nearby = useNearbyPlaces(myLoc || pickup || drop);
   const [mapPoi, setMapPoi] = useState(null);
   const [searchOpen, setSearchOpen] = useState(true);
+
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvt, (e) => {
+      const h = e?.endCoordinates?.height || 0;
+      setKbHeight(h);
+      if (focusedInputRef.current) {
+        scrollInputIntoView(sheetScrollRef, focusedInputRef.current, {
+          keyboardHeight: h,
+          topGap: 16,
+          aboveKeyboard: 240,
+        });
+      }
+    });
+    const hide = Keyboard.addListener(hideEvt, () => setKbHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   useEffect(() => {
     let watch = null;
@@ -188,24 +223,62 @@ export default function BookRideScreen({ navigation, route }) {
   useEffect(() => {
     if (!pickup) return undefined;
     const socket = getSocket();
+    const joinNearby = () => socket.emit('join:nearby');
+    joinNearby();
+    let refreshBusy = false;
     const refresh = async () => {
+      if (refreshBusy) return;
+      refreshBusy = true;
       try {
-        const { data } = await riderApi.nearby(pickup.latitude, pickup.longitude, null, 80);
+        // Wide radius so On-duty motors stay visible across Kigali / nearby districts
+        const { data } = await riderApi.nearby(pickup.latitude, pickup.longitude, null, 250);
         const list = data.data?.riders || [];
         setLiveRiders(list.length ? list : estimate?.nearby_riders || []);
       } catch {
         /* ignore */
+      } finally {
+        refreshBusy = false;
       }
     };
     refresh();
 
     const onLoc = (p) => {
       if (!p?.rider_id || p.lat == null || p.lng == null) return;
+      if (p.is_online === false) {
+        setLiveRiders((prev) => prev.filter((r) => String(r.rider_id) !== String(p.rider_id)));
+        return;
+      }
       setLiveRiders((prev) => {
         const idx = prev.findIndex((r) => String(r.rider_id) === String(p.rider_id));
-        if (idx < 0) return prev;
+        const onTrip = !!(p.on_trip || p.duty_status === 'on_trip');
+        if (idx < 0) {
+          // New online motor — show immediately (don't wait for poll)
+          return [
+            ...prev,
+            {
+              rider_id: p.rider_id,
+              current_lat: p.lat,
+              current_lng: p.lng,
+              full_name: p.full_name || p.name,
+              phone: p.phone,
+              plate_number: p.plate_number,
+              on_trip: onTrip,
+              bookable: !onTrip,
+              duty_status: onTrip ? 'on_trip' : 'available',
+              is_online: true,
+            },
+          ];
+        }
         const next = [...prev];
-        next[idx] = { ...next[idx], current_lat: p.lat, current_lng: p.lng };
+        next[idx] = {
+          ...next[idx],
+          current_lat: p.lat,
+          current_lng: p.lng,
+          is_online: true,
+          ...(p.on_trip != null
+            ? { on_trip: onTrip, bookable: !onTrip, duty_status: onTrip ? 'on_trip' : 'available' }
+            : {}),
+        };
         return next;
       });
     };
@@ -217,20 +290,39 @@ export default function BookRideScreen({ navigation, route }) {
         refresh();
       }
     };
+    const onConnect = () => {
+      joinNearby();
+      refresh();
+    };
     socket.on('rider:location', onLoc);
     socket.on('rider:status', onStatus);
-    const interval = setInterval(refresh, 15000);
+    socket.on('connect', onConnect);
+    const interval = setInterval(refresh, 8000);
     return () => {
+      socket.emit('leave:nearby');
       socket.off('rider:location', onLoc);
       socket.off('rider:status', onStatus);
+      socket.off('connect', onConnect);
       clearInterval(interval);
     };
   }, [pickup?.latitude, pickup?.longitude, estimate?.nearby_riders]);
 
   const pickRider = (r) => {
+    if (!r) return;
+    if (r.on_trip || r.duty_status === 'on_trip' || r.bookable === false) {
+      Alert.alert(
+        t('riderOnTrip') || 'On trip',
+        t('riderBusyHint') || 'This motor is online but already with a passenger. Pick a green Online motor.'
+      );
+      return;
+    }
     setSelectedRider(r);
     setPreviewRider(r);
   };
+
+  const bookableRiders = liveRiders.filter(
+    (r) => r && !r.on_trip && r.duty_status !== 'on_trip' && r.bookable !== false
+  );
 
   const promptEnableGps = () => {
     Alert.alert(t('allowGpsTitle'), t('gpsDeniedBody'), [
@@ -309,7 +401,7 @@ export default function BookRideScreen({ navigation, route }) {
     setEstimate(null);
     setTravelSeconds(null);
     setRouteCoords([]);
-    // Instant passenger fare (same market formula as packages feel snappy)
+    // Instant RURA-aligned fare (short ≤2 km = 500 RWF; Kigali 59.28/km)
     const quickKm = haversineKm(from, to);
     if (quickKm > 0) {
       setRoadFare(
@@ -317,6 +409,8 @@ export default function BookRideScreen({ navigation, route }) {
           km: quickKm,
           perKm: FARE_RATE_PER_KM,
           baseFare: FARE_BASE,
+          from,
+          to,
         })
       );
     } else {
@@ -329,7 +423,7 @@ export default function BookRideScreen({ navigation, route }) {
       if (road?.polyline?.length > 1) {
         setRouteCoords(road.polyline);
         fitCoords(mapRef, road.polyline, {
-          edgePadding: { top: 120, right: 40, bottom: 360, left: 40 },
+          edgePadding: { top: 72, right: 36, bottom: 140, left: 36 },
           animated: true,
         });
         setTravelSeconds(road.durationSeconds);
@@ -338,6 +432,8 @@ export default function BookRideScreen({ navigation, route }) {
             km: road.distanceKm,
             perKm: FARE_RATE_PER_KM,
             baseFare: FARE_BASE,
+            from,
+            to,
           })
         );
         priced = true;
@@ -365,11 +461,11 @@ export default function BookRideScreen({ navigation, route }) {
       if (!priced && Array.isArray(data.data?.route_coordinates) && data.data.route_coordinates.length > 1) {
         setRouteCoords(data.data.route_coordinates);
         fitCoords(mapRef, data.data.route_coordinates, {
-          edgePadding: { top: 90, right: 36, bottom: 300, left: 36 },
+          edgePadding: { top: 72, right: 36, bottom: 140, left: 36 },
           animated: true,
         });
       }
-      // Passenger fare: fair Rwanda rate (500 + 130/km → 7.4 km ≈ 1,460 RWF)
+      // Passenger fare: RURA Apr 2026 (Kigali 59.28/km · intercity 41.58/km · short 500 RWF)
       if (data.data?.estimatedPrice != null || data.data?.distanceKm || road?.distanceKm) {
         const km = Number(data.data.roadDistanceKm || data.data.distanceKm || road?.distanceKm || 0);
         setTravelSeconds(data.data.etaSeconds || road?.durationSeconds || null);
@@ -381,6 +477,9 @@ export default function BookRideScreen({ navigation, route }) {
             minimumFare: data.data?.minimumFare,
             maxFare: data.data?.maxFare,
             serverPrice: data.data?.estimatedPrice ?? data.data?.fare_to_pay_rider,
+            intercity: data.data?.intercity,
+            from,
+            to,
           })
         );
         priced = true;
@@ -473,12 +572,23 @@ export default function BookRideScreen({ navigation, route }) {
     if (field === 'pickup') setPickupAddress(text);
     else setDropAddress(text);
     setSuggestFor(field);
+    const q = String(text || '').trim();
+    if (q.length < 2) {
+      setSuggestions([]);
+      if (suggestTimer.current) clearTimeout(suggestTimer.current);
+      return;
+    }
+    // Instant local Rwanda hits while live Photon/Nominatim loads
+    const instant = localAutocomplete(q);
+    if (instant.length) setSuggestions(instant);
     if (suggestTimer.current) clearTimeout(suggestTimer.current);
+    const seq = ++suggestSeq.current;
     suggestTimer.current = setTimeout(async () => {
-      const bias = pickupRef.current || dropRef.current;
+      const bias = pickupRef.current || dropRef.current || myLoc;
       const list = await autocompletePlaces(text, bias);
+      if (seq !== suggestSeq.current) return;
       setSuggestions(list);
-    }, 180);
+    }, 220);
   };
 
   const chooseSuggestion = async (place) => {
@@ -596,21 +706,46 @@ export default function BookRideScreen({ navigation, route }) {
 
   const onBook = async () => {
     if (bookLock.current || booking) return;
-    if (!pickup || !drop || !roadFare) return;
-    const rider = previewRider || selectedRider;
-    if (!rider?.rider_id) {
-      Alert.alert(t('error'), t('selectRiderFirst'));
+    if (!pickup) {
+      Alert.alert(t('error'), t('setPickupFirst') || 'Set your pickup location first.');
       return;
+    }
+    if (!drop) {
+      Alert.alert(t('error'), t('missingPlaces') || 'Set your destination first.');
+      return;
+    }
+    if (!roadFare) {
+      Alert.alert(t('error'), t('calculatePrice') || 'Calculate the fare first.');
+      return;
+    }
+    const from = toLatLng(pickup);
+    const to = toLatLng(drop);
+    if (!from || !to) {
+      Alert.alert(t('error'), t('missingPlaces') || 'Set a valid pickup and destination on the map.');
+      return;
+    }
+    const rider =
+      previewRider ||
+      selectedRider ||
+      bookableRiders[0] ||
+      liveRiders.find((r) => r?.bookable !== false && !r?.on_trip);
+    if (!rider?.rider_id || rider.on_trip || rider.bookable === false) {
+      Alert.alert(t('error'), t('selectRiderFirst') || 'Pick an online free motor first.');
+      return;
+    }
+    if (!previewRider && rider) {
+      setPreviewRider(rider);
+      setSelectedRider(rider);
     }
     bookLock.current = true;
     setBooking(true);
     hapticMedium();
     try {
       const payload = {
-        pickup_lat: pickup.latitude,
-        pickup_lng: pickup.longitude,
-        dropoff_lat: drop.latitude,
-        dropoff_lng: drop.longitude,
+        pickup_lat: from.latitude,
+        pickup_lng: from.longitude,
+        dropoff_lat: to.latitude,
+        dropoff_lng: to.longitude,
         pickup_address: pickupAddress,
         dropoff_address: dropAddress || t('destination'),
         pickup_place: pickupPlace || undefined,
@@ -630,25 +765,35 @@ export default function BookRideScreen({ navigation, route }) {
       // Waiting-for-approval screen (green) — matches mockup
       navigation.replace('TrackRide', { rideId });
     } catch (err) {
+      hapticError();
       const status = err?.response?.status;
       const payload = err?.response?.data;
-      const msg = payload?.message || err.message;
+      const msg = payload?.message || err.message || t('error');
       // If API returned an existing ride under a weird shape, try resume
       const resumeId = payload?.data?.ride?.id;
       if (resumeId) {
         navigation.replace('TrackRide', { rideId: resumeId });
         return;
       }
-      Alert.alert(
-        status === 409 ? t('chooseAnotherRider') || 'Choose another rider' : t('error'),
-        localizedError(t, msg)
-      );
+      const title =
+        status === 409
+          ? t('chooseAnotherRider') || 'Choose another rider'
+          : status === 400
+            ? t('error')
+            : status === 429
+              ? t('pleaseWait') || 'Please wait'
+              : t('error');
+      Alert.alert(title, localizedError(t, msg));
       // Rider may have gone busy/offline — refresh nearby list for another request
-      if (pickup) {
+      const refreshAt = toLatLng(pickup);
+      if (refreshAt) {
         riderApi
-          .nearby(pickup.latitude, pickup.longitude, null, 80)
+          .nearby(refreshAt.latitude, refreshAt.longitude, null, 80)
           .then(({ data }) => {
-            setLiveRiders(data.data.riders || []);
+            const list = (data.data?.riders || []).filter((r) =>
+              isFiniteCoord(r.current_lat, r.current_lng)
+            );
+            setLiveRiders(list);
             setSelectedRider(null);
             setPreviewRider(null);
           })
@@ -734,13 +879,20 @@ export default function BookRideScreen({ navigation, route }) {
             <View style={styles.fieldTextCol}>
               <Text style={styles.fieldLabel}>{t('fromLabel')}</Text>
               <TextInput
+                ref={pickupInputRef}
                 style={styles.input}
                 value={pickupAddress}
                 onChangeText={(v) => onTypePlace('pickup', v)}
                 onFocus={() => {
+                  focusedInputRef.current = pickupInputRef;
                   setSuggestFor('pickup');
                   setPicking('pickup');
                   setSearchOpen(true);
+                  scrollInputIntoView(sheetScrollRef, pickupInputRef, {
+                    keyboardHeight: kbHeight,
+                    topGap: 16,
+                    aboveKeyboard: 240,
+                  });
                 }}
                 placeholder={t('yourLiveLocation')}
                 placeholderTextColor={Colors.muted}
@@ -763,13 +915,20 @@ export default function BookRideScreen({ navigation, route }) {
             <View style={styles.fieldTextCol}>
               <Text style={styles.fieldLabel}>{t('toLabel')}</Text>
               <TextInput
+                ref={dropInputRef}
                 style={styles.input}
                 value={dropAddress}
                 onChangeText={(v) => onTypePlace('drop', v)}
                 onFocus={() => {
+                  focusedInputRef.current = dropInputRef;
                   setSuggestFor('drop');
                   setPicking('drop');
                   setSearchOpen(true);
+                  scrollInputIntoView(sheetScrollRef, dropInputRef, {
+                    keyboardHeight: kbHeight,
+                    topGap: 16,
+                    aboveKeyboard: 240,
+                  });
                 }}
                 placeholder={t('destinationPlaceholder')}
                 placeholderTextColor={Colors.muted}
@@ -889,7 +1048,7 @@ export default function BookRideScreen({ navigation, route }) {
               setSelectedPlace(p);
             }}
           />
-          {pickup ? (
+          {isFiniteCoord(pickup?.latitude, pickup?.longitude) ? (
             <Marker
               coordinate={pickup}
               title={t('pickup')}
@@ -898,7 +1057,7 @@ export default function BookRideScreen({ navigation, route }) {
               label="A"
             />
           ) : null}
-          {drop ? (
+          {isFiniteCoord(drop?.latitude, drop?.longitude) ? (
             <Marker coordinate={drop} title={t('destination')} pinColor={DROP_RED} kind="drop" label="B" />
           ) : null}
           {routeCoords.length > 1 ? (
@@ -908,27 +1067,37 @@ export default function BookRideScreen({ navigation, route }) {
             </>
           ) : null}
           {liveRiders
-            .filter(
-              (r) =>
-                Number.isFinite(Number(r.current_lat)) && Number.isFinite(Number(r.current_lng))
-            )
-            .slice(0, 12)
-            .map((r) => (
-              <Marker
-                key={r.rider_id}
-                coordinate={{
-                  latitude: Number(r.current_lat),
-                  longitude: Number(r.current_lng),
-                }}
-                title={r.full_name}
-                description={`★ ${Number(r.rating_avg || 0).toFixed(1)} · ${r.plate_number || ''}`}
-                pinColor={selectedRider?.rider_id === r.rider_id ? BOOK_GREEN : MOTO_AMBER}
-                kind="rider"
-                label="▶"
-                tracksViewChanges={false}
-                onPress={() => pickRider(r)}
-              />
-            ))}
+            .filter((r) => isFiniteCoord(r.current_lat, r.current_lng))
+            .slice(0, 16)
+            .map((r) => {
+              const busy = !!r.on_trip || r.duty_status === 'on_trip';
+              return (
+                <Marker
+                  key={r.rider_id}
+                  coordinate={{
+                    latitude: Number(r.current_lat),
+                    longitude: Number(r.current_lng),
+                  }}
+                  title={r.full_name}
+                  description={
+                    busy
+                      ? t('riderOnTrip') || 'On trip'
+                      : `★ ${Number(r.rating_avg || 0).toFixed(1)} · ${r.plate_number || ''}`
+                  }
+                  pinColor={
+                    busy
+                      ? '#D97706'
+                      : selectedRider?.rider_id === r.rider_id
+                        ? BOOK_GREEN
+                        : '#16A34A'
+                  }
+                  kind="rider"
+                  label={busy ? '…' : '▶'}
+                  tracksViewChanges={false}
+                  onPress={() => pickRider(r)}
+                />
+              );
+            })}
         </MapView>
 
         {!isDesktop ? (
@@ -1128,12 +1297,13 @@ export default function BookRideScreen({ navigation, route }) {
 
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
         style={[
           styles.sheet,
           isDesktop && styles.sheetDesktop,
           !isDesktop && {
             height: sheetH,
-            paddingBottom: Math.max(insets.bottom, 12),
+            paddingBottom: Math.max(insets.bottom, 12) + (kbHeight > 0 ? Math.min(kbHeight, 120) : 0),
           },
           isDesktop && { paddingBottom: Math.max(insets.bottom, 16) },
         ]}
@@ -1148,10 +1318,16 @@ export default function BookRideScreen({ navigation, route }) {
         ) : null}
 
         <ScrollView
+          ref={sheetScrollRef}
           style={styles.sheetScroll}
-          contentContainerStyle={styles.sheetScrollContent}
+          contentContainerStyle={[
+            styles.sheetScrollContent,
+            { paddingBottom: 8 + (kbHeight > 0 ? kbHeight + 24 : 0) },
+          ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="always"
+          keyboardDismissMode="interactive"
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         >
           {previewRider ? (
             <RiderPreviewPanel
@@ -1212,20 +1388,50 @@ export default function BookRideScreen({ navigation, route }) {
               {roadFare && liveRiders.length > 0 ? (
                 <View style={styles.sheetHead}>
                   <Text style={styles.sheetTitle}>{t('nearbyRidersTitle')}</Text>
+                  <Text style={styles.sheetSub}>
+                    {(t('onlineVsTripHint') ||
+                      '{{online}} online · {{busy}} on trip')
+                      .replace('{{online}}', String(bookableRiders.length))
+                      .replace(
+                        '{{busy}}',
+                        String(liveRiders.length - bookableRiders.length)
+                      )}
+                  </Text>
                 </View>
               ) : null}
 
               {liveRiders.length > 0 ? (
-                liveRiders.slice(0, 4).map((r) => (
-                  <NearbyRiderCard
-                    key={r.rider_id}
-                    rider={r}
-                    t={t}
-                    fare={farePrice}
-                    selected={selectedRider?.rider_id === r.rider_id}
-                    onPress={pickRider}
-                  />
-                ))
+                <>
+                  {bookableRiders.length ? (
+                    <Text style={styles.listSection}>{t('riderOnlineFree') || 'Online'}</Text>
+                  ) : null}
+                  {bookableRiders.slice(0, 6).map((r) => (
+                    <NearbyRiderCard
+                      key={r.rider_id}
+                      rider={r}
+                      t={t}
+                      fare={farePrice}
+                      selected={selectedRider?.rider_id === r.rider_id}
+                      onPress={pickRider}
+                    />
+                  ))}
+                  {liveRiders.some((r) => r.on_trip || r.duty_status === 'on_trip') ? (
+                    <Text style={styles.listSection}>{t('riderOnTrip') || 'On trip'}</Text>
+                  ) : null}
+                  {liveRiders
+                    .filter((r) => r.on_trip || r.duty_status === 'on_trip')
+                    .slice(0, 4)
+                    .map((r) => (
+                      <NearbyRiderCard
+                        key={`busy-${r.rider_id}`}
+                        rider={r}
+                        t={t}
+                        fare={null}
+                        selected={false}
+                        onPress={pickRider}
+                      />
+                    ))}
+                </>
               ) : estimate ? (
                 <Text style={styles.emptyRiders}>{t('noRidersNearby')}</Text>
               ) : (
@@ -1253,15 +1459,15 @@ export default function BookRideScreen({ navigation, route }) {
               <TouchableOpacity
                 style={styles.primaryBtn}
                 onPress={() => {
-                  const pick = selectedRider || liveRiders[0];
-                  if (pick) {
+                  const pick = selectedRider || bookableRiders[0];
+                  if (pick && !pick.on_trip && pick.bookable !== false) {
                     setSelectedRider(pick);
                     setPreviewRider(pick);
                   } else {
                     Alert.alert(t('book'), t('selectRiderFirst'));
                   }
                 }}
-                disabled={!selectedRider && !liveRiders[0]}
+                disabled={!selectedRider && !bookableRiders[0]}
               >
                 <Text style={styles.primaryBtnText}>{t('bookMotoCta')}</Text>
               </TouchableOpacity>
@@ -1648,6 +1854,16 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   sheetTitle: { fontSize: 15, fontWeight: '800', color: Colors.onSurface },
+  sheetSub: { fontSize: 12, fontWeight: '600', color: Colors.muted, marginTop: 2 },
+  listSection: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: Colors.muted,
+    marginBottom: 6,
+    marginTop: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
   seeAll: { fontSize: 13, fontWeight: '700', color: BOOK_GREEN },
   liveChip: {
     minWidth: 40,

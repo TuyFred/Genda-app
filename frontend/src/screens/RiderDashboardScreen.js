@@ -95,10 +95,12 @@ export default function RiderDashboardScreen({ navigation }) {
       ]);
       setRides(data.data.rides || []);
       if (statsRes?.data?.data?.stats) setStats(statsRes.data.data.stats);
-      setPackageJobs(pkgRes?.data?.data?.deliveries || []);
+      // Soft empty on soft-disabled inbox; never wipe rides on package failure alone
+      if (pkgRes?.data?.data?.deliveries) {
+        setPackageJobs(pkgRes.data.data.deliveries);
+      }
     } catch {
-      setRides([]);
-      setPackageJobs([]);
+      // Keep last known offers so a brief network blip doesn't hide the passenger request
     } finally {
       setRefreshing(false);
     }
@@ -107,10 +109,12 @@ export default function RiderDashboardScreen({ navigation }) {
   useEffect(() => {
     loadRides();
     const socket = getSocket();
-    if (rider?.id) {
+    const joinRooms = () => {
+      if (!rider?.id) return;
       socket.emit('join:rider', rider.id);
       if (online) socket.emit('rider:setOnlineRoom', true);
-    }
+    };
+    joinRooms();
     const onDuty = (payload) => {
       if (!payload || String(payload.rider_id) !== String(rider?.id)) return;
       const hasCoords = payload.lat != null && payload.lng != null;
@@ -142,18 +146,33 @@ export default function RiderDashboardScreen({ navigation }) {
       }
     };
     const refreshInbox = () => loadRides();
+    // Show passenger immediately from socket (name/phone) before REST poll returns
+    const onRideNew = (payload) => {
+      if (!payload?.id) {
+        refreshInbox();
+        return;
+      }
+      setRides((prev) => {
+        const id = String(payload.id);
+        const without = (prev || []).filter((r) => String(r.id) !== id);
+        return [{ ...payload, status: payload.status || 'requested' }, ...without];
+      });
+      refreshInbox();
+    };
+    socket.on('connect', joinRooms);
     socket.on('rider:duty', onDuty);
     socket.on('rider:status', onDuty);
     socket.on('ride:assigned', refreshInbox);
-    socket.on('ride:new', refreshInbox);
+    socket.on('ride:new', onRideNew);
     socket.on('ride:offer_cancelled', refreshInbox);
     socket.on('ride:updated', refreshInbox);
     socket.on('delivery:new', refreshInbox);
     return () => {
+      socket.off('connect', joinRooms);
       socket.off('rider:duty', onDuty);
       socket.off('rider:status', onDuty);
       socket.off('ride:assigned', refreshInbox);
-      socket.off('ride:new', refreshInbox);
+      socket.off('ride:new', onRideNew);
       socket.off('ride:offer_cancelled', refreshInbox);
       socket.off('ride:updated', refreshInbox);
       socket.off('delivery:new', refreshInbox);
@@ -163,8 +182,8 @@ export default function RiderDashboardScreen({ navigation }) {
   useEffect(() => {
     if (!rider?.id) return undefined;
     loadRides();
-    // Fast poll while on duty — sockets often fail on cPanel; REST is the source of truth
-    const timer = setInterval(() => loadRides(), online ? 3000 : 15000);
+    // Socket + RideSocketListener also refresh; keep REST gentle for cPanel
+    const timer = setInterval(() => loadRides(), online ? 10000 : 20000);
     return () => clearInterval(timer);
   }, [online, rider?.id]);
 
@@ -198,11 +217,21 @@ export default function RiderDashboardScreen({ navigation }) {
     }, [online])
   );
 
+  const lastCamAt = useRef(0);
+  const lastCamPos = useRef(null);
   useEffect(() => {
     const region = regionFromCoords(myLoc, STREET_DELTA);
-    if (region && mapRef.current?.animateToRegion) {
-      mapRef.current.animateToRegion(region, 500);
-    }
+    if (!region || !mapRef.current?.animateToRegion) return;
+    const now = Date.now();
+    const prev = lastCamPos.current;
+    const moved =
+      !prev ||
+      Math.abs(prev.latitude - region.latitude) > 0.00025 ||
+      Math.abs(prev.longitude - region.longitude) > 0.00025;
+    if (!moved || now - lastCamAt.current < 4000) return;
+    lastCamAt.current = now;
+    lastCamPos.current = { latitude: region.latitude, longitude: region.longitude };
+    mapRef.current.animateToRegion(region, 500);
   }, [myLoc?.latitude, myLoc?.longitude]);
 
   // Live map of other riders on duty nearby (fast poll while online)
@@ -220,6 +249,8 @@ export default function RiderDashboardScreen({ navigation }) {
           (r) =>
             String(r.rider_id) !== String(rider?.id) &&
             Number(r.is_online) === 1 &&
+            r.current_lat != null &&
+            r.current_lng != null &&
             Number.isFinite(Number(r.current_lat)) &&
             Number.isFinite(Number(r.current_lng))
         );
@@ -229,7 +260,7 @@ export default function RiderDashboardScreen({ navigation }) {
       }
     };
     loadNearby();
-    const timer = setInterval(loadNearby, 4000);
+    const timer = setInterval(loadNearby, 20000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -292,23 +323,29 @@ export default function RiderDashboardScreen({ navigation }) {
   const topTitle = featuredOffer
     ? t('newRideRequest')
     : activeTrip
-      ? t('activeTrip')
+      ? t('onlineWithPassenger')
       : online
         ? t('youAreOnDuty')
         : t('youOffline');
   const topSubtitle = featuredOffer
-    ? pickupMeters != null
-      ? t('pickupMetersAway', { m: pickupMeters })
-      : featuredOffer.pickup_address || t('waitingForRequests')
+    ? [
+        featuredOffer.passenger_name || t('passenger'),
+        pickupMeters != null ? t('pickupMetersAway', { m: pickupMeters }) : null,
+        featuredOffer.pickup_address,
+      ]
+        .filter(Boolean)
+        .join(' · ') || t('waitingForRequests')
     : activeTrip
-      ? rideStatusLabel(activeTrip.status, t)
+      ? `${rideStatusLabel(activeTrip.status, t)}${
+          activeTrip.passenger_name ? ` · ${activeTrip.passenger_name}` : ''
+        }`
       : online
         ? t('waitingForRequests')
         : dutyHint;
   const badgeLabel = featuredOffer
     ? t('newBadge')
     : activeTrip
-      ? 'LIVE'
+      ? t('onTripBoard') || 'ON TRIP'
       : online
         ? t('onlineBadge')
         : t('youOffline');
@@ -466,8 +503,8 @@ export default function RiderDashboardScreen({ navigation }) {
           ref={mapRef}
           style={styles.mapFill}
           initialRegion={mapRegion}
-          showsUserLocation={false}
-          followsUserLocation={false}
+          showsUserLocation
+          followsUserLocation={!!online}
         >
           {myLoc ? (
             <Marker
@@ -544,7 +581,7 @@ export default function RiderDashboardScreen({ navigation }) {
             </Text>
             {featuredOffer && offerLeft != null ? (
               <Text style={styles.topCountdown}>
-                {formatCountdown(offerLeft)} · {t('respondWithin10Min')}
+                {formatCountdown(offerLeft)} · {t('respondWithin2Min')}
               </Text>
             ) : null}
           </View>
@@ -736,6 +773,9 @@ export default function RiderDashboardScreen({ navigation }) {
                 <Text style={styles.statLabel}>{t('earnings')}</Text>
               </View>
             </View>
+            <Text style={styles.earningsCashHint}>
+              {stats?.payment_note || t('earningsHint')}
+            </Text>
             <Text style={styles.dutyMeta}>
               {user?.full_name?.split(' ')[0] || t('rider')} · {rider?.plate_number || '—'}
             </Text>
@@ -1056,6 +1096,13 @@ const styles = StyleSheet.create({
   statValue: { fontSize: 18, fontWeight: '800', color: Colors.primaryDeep },
   statLabel: { color: Colors.muted, fontSize: 11, marginTop: 3, fontWeight: '700' },
   dutyMeta: { fontSize: 15, fontWeight: '700', color: Colors.onSurface },
+  earningsCashHint: {
+    marginTop: 8,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.muted,
+    lineHeight: 17,
+  },
   dutyHint: {
     marginTop: 4,
     marginBottom: 12,

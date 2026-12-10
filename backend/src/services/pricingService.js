@@ -2,6 +2,7 @@ const config = require('../config');
 const { isNightTime, haversineKm } = require('../utils/helpers');
 const { query } = require('../config/db');
 const { getDirections } = require('./googleMapsService');
+const { isIntercityTrip } = require('../utils/rwandaGeo');
 
 const INCLUDED_KM = 0;
 const MIN_BILLABLE_KM = 0.3;
@@ -16,6 +17,10 @@ const FARE_LIMITS = {
   nightHour: [0, 23],
 };
 
+/** Older GENDA defaults that should soft-upgrade to RURA April 2026 rates. */
+const LEGACY_PER_KM = [100, 117, 120, 125, 130, 150, 200];
+const LEGACY_BASE = [0, 400, 500];
+
 function clamp(n, min, max) {
   const v = Number(n);
   if (!Number.isFinite(v)) return min;
@@ -29,9 +34,13 @@ function clampFareField(n, range, fallback) {
   return Math.min(max, Math.max(min, v));
 }
 
-/** Nearest 10 RWF — matches Kigali moto cash prices (e.g. 1,460 RWF). */
+/** Nearest 10 RWF — matches Kigali moto cash prices. */
 function roundCash(amount) {
   return Math.round(Number(amount) / 10) * 10;
+}
+
+function isLegacyPricingRow(baseFare, perKm) {
+  return LEGACY_BASE.includes(Number(baseFare)) && LEGACY_PER_KM.includes(Number(perKm));
 }
 
 async function getPricing() {
@@ -42,20 +51,19 @@ async function getPricing() {
         base_fare: config.pricing.baseFare,
         per_km: config.pricing.perKm,
         per_minute: 0,
-        minimum_fare: config.pricing.minimumFare || config.pricing.baseFare,
+        minimum_fare: config.pricing.minimumFare || 500,
         night_fee_percent: config.pricing.nightFeePercent,
         max_fare: config.pricing.maxFare,
       };
 
-  // Legacy passenger defaults (100–125/km) → market reference 500 + 130/km (7.4 km ≈ 1,460 RWF)
   let baseFare = Number(base.base_fare ?? config.pricing.baseFare);
   let perKm = Number(base.per_km ?? config.pricing.perKm);
-  let minimumFare = Number(base.minimum_fare ?? config.pricing.minimumFare ?? baseFare);
+  let minimumFare = Number(base.minimum_fare ?? config.pricing.minimumFare ?? 500);
   let maxFare = Number(base.max_fare ?? config.pricing.maxFare);
-  if (
-    [0, 400, 500].includes(baseFare) &&
-    [100, 120, 125].includes(perKm)
-  ) {
+  const rowName = String(base.name || '');
+
+  // Soft-upgrade only unnamed/default legacy rows — never override admin "custom" saves
+  if (rowName !== 'custom' && isLegacyPricingRow(baseFare, perKm)) {
     baseFare = config.pricing.baseFare;
     perKm = config.pricing.perKm;
     minimumFare = config.pricing.minimumFare;
@@ -66,8 +74,13 @@ async function getPricing() {
     ...base,
     base_fare: baseFare,
     per_km: perKm,
+    per_km_intercity: Number(
+      base.per_km_intercity ?? config.pricing.perKmIntercity ?? 41.58
+    ),
     minimum_fare: minimumFare,
     max_fare: maxFare,
+    short_trip_km: Number(base.short_trip_km ?? config.pricing.shortTripKm ?? 2),
+    short_trip_fare: Number(base.short_trip_fare ?? config.pricing.shortTripFare ?? 500),
     night_start_hour: Number(base.night_start_hour ?? config.pricing.nightStartHour),
     night_end_hour: Number(base.night_end_hour ?? config.pricing.nightEndHour),
     included_km: INCLUDED_KM,
@@ -92,18 +105,35 @@ function fairBillableKm(roadKm, pickupLat, pickupLng, dropLat, dropLng, maxBilla
 }
 
 /**
- * Dynamic fare from admin-saved pricing_config (Kigali-realistic):
- * fare = base_fare + (km × per_km), then raise to minimum, then cap at maximum.
+ * RURA-aligned GENDA moto cash fare (effective 6 April 2026 guidance):
+ * - Short place (≤ short_trip_km): flat short_trip_fare (500 RWF)
+ * - City of Kigali: km × 59.28 Frw, floor 500 RWF
+ * - Intercity (Mu Ntara): km × 41.58 Frw, floor 500 RWF
  * Night percent applies only inside the admin night window (Kigali time).
- * Example: 500 + 130×7.4 km ≈ 1,460 RWF (~19 min across Kigali).
  */
-function computeFairFare(pricing, billableKm) {
+function computeFairFare(pricing, billableKm, { intercity = false } = {}) {
+  const shortKm = Number(pricing.short_trip_km ?? config.pricing.shortTripKm ?? 2);
+  const shortFare = clampFareField(
+    pricing.short_trip_fare ?? config.pricing.shortTripFare ?? 500,
+    FARE_LIMITS.minimum,
+    500
+  );
+  const kigaliRate = clampFareField(
+    pricing.per_km,
+    FARE_LIMITS.perKm,
+    config.pricing.perKm
+  );
+  const intercityRate = clampFareField(
+    pricing.per_km_intercity ?? config.pricing.perKmIntercity,
+    FARE_LIMITS.perKm,
+    config.pricing.perKmIntercity
+  );
+  const perKm = intercity ? intercityRate : kigaliRate;
   const baseFare = clampFareField(
     pricing.base_fare,
     FARE_LIMITS.baseFare,
     config.pricing.baseFare
   );
-  const perKm = clampFareField(pricing.per_km, FARE_LIMITS.perKm, config.pricing.perKm);
   const minimum = clampFareField(
     pricing.minimum_fare,
     FARE_LIMITS.minimum,
@@ -131,11 +161,21 @@ function computeFairFare(pricing, billableKm) {
   );
 
   const km = Math.max(Number(billableKm) || 0, MIN_BILLABLE_KM);
-  const distanceCharge = km * perKm;
-  let price = baseFare + distanceCharge;
+  let shortApplied = false;
+  let distanceCharge = 0;
+  let price = 0;
   let nightFee = 0;
 
-  if (isNightTime(new Date(), nightStart, nightEnd)) {
+  if (km <= shortKm) {
+    // Short place in / around Kigali: 500 RWF only
+    price = shortFare;
+    shortApplied = true;
+  } else {
+    distanceCharge = km * perKm;
+    price = baseFare + distanceCharge;
+  }
+
+  if (!shortApplied && isNightTime(new Date(), nightStart, nightEnd)) {
     nightFee = price * (nightPct / 100);
     price += nightFee;
   }
@@ -156,6 +196,12 @@ function computeFairFare(pricing, billableKm) {
   return {
     baseFare: Math.round(baseFare),
     perKm,
+    perKmKigali: kigaliRate,
+    perKmIntercity: intercityRate,
+    intercity: !!intercity,
+    shortTripKm: shortKm,
+    shortTripFare: shortFare,
+    shortApplied,
     minimumFare: minimum,
     maxFare,
     extraKm: Math.round(km * 100) / 100,
@@ -168,6 +214,9 @@ function computeFairFare(pricing, billableKm) {
     capped,
     minApplied,
     includedKm: 0,
+    tariffNote: intercity
+      ? 'RURA intercity 41.58 Frw/km (from 6 Apr 2026); GENDA moto cash, min 500 RWF'
+      : 'RURA City of Kigali 59.28 Frw/km (from 6 Apr 2026); short ≤2 km = 500 RWF',
   };
 }
 
@@ -178,7 +227,7 @@ function computeFairFare(pricing, billableKm) {
 async function calculateRidePrice(pickupLat, pickupLng, dropLat, dropLng) {
   const pricing = await getPricing();
   const route = await getDirections(pickupLat, pickupLng, dropLat, dropLng);
-  const maxBillableKm = Number(config.pricing.maxBillableKm) || 18;
+  const maxBillableKm = Number(config.pricing.maxBillableKm) || 40;
   const billableKm = fairBillableKm(
     route.distanceKm,
     pickupLat,
@@ -187,15 +236,20 @@ async function calculateRidePrice(pickupLat, pickupLng, dropLat, dropLng) {
     dropLng,
     maxBillableKm
   );
+  const intercity = isIntercityTrip(pickupLat, pickupLng, dropLat, dropLng);
   const etaSeconds = Math.max(60, Number(route.durationSeconds) || 60);
   const etaMinutes = Math.max(1, Math.round(etaSeconds / 60));
-  const fare = computeFairFare(pricing, billableKm);
+  const fare = computeFairFare(pricing, billableKm, { intercity });
 
   return {
     distanceKm: Math.round(billableKm * 100) / 100,
     roadDistanceKm: route.distanceKm,
     baseFare: fare.baseFare,
     perKm: fare.perKm,
+    perKmKigali: fare.perKmKigali,
+    perKmIntercity: fare.perKmIntercity,
+    intercity: fare.intercity,
+    shortApplied: fare.shortApplied,
     perMinute: 0,
     minimumFare: fare.minimumFare,
     maxFare: fare.maxFare,
@@ -214,8 +268,10 @@ async function calculateRidePrice(pickupLat, pickupLng, dropLat, dropLng) {
     isNight: isNightTime(new Date(), fare.nightStartHour, fare.nightEndHour),
     currency: 'RWF',
     fare_to_pay_rider: fare.estimatedPrice,
-    payment_note: 'Pay this amount directly to the rider. The rider receives 100%. GENDA does not take a cut.',
+    payment_note:
+      'Pay this amount directly to the rider. The rider receives 100%. GENDA does not take a cut.',
     fair_fare: true,
+    tariff_note: fare.tariffNote,
     rider_receives: fare.estimatedPrice,
     passenger_pays: fare.estimatedPrice,
     genda_commission: 0,
@@ -227,7 +283,7 @@ async function calculateRidePrice(pickupLat, pickupLng, dropLat, dropLng) {
 async function calculateDeliveryPrice(pickupLat, pickupLng, dropLat, dropLng, weightKg = 1) {
   const pricing = await getPricing();
   const route = await getDirections(pickupLat, pickupLng, dropLat, dropLng);
-  const maxBillableKm = Number(config.pricing.maxBillableKm) || 18;
+  const maxBillableKm = Number(config.pricing.maxBillableKm) || 40;
   const billableKm = fairBillableKm(
     route.distanceKm,
     pickupLat,
@@ -279,4 +335,5 @@ module.exports = {
   clamp,
   clampFareField,
   FARE_LIMITS,
+  isLegacyPricingRow,
 };

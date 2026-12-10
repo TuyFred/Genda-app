@@ -23,12 +23,17 @@ module.exports = {
   brevoSenderName: process.env.BREVO_SENDER_NAME || 'Genda',
   corsOrigin: process.env.CORS_ORIGIN || '*',
   pricing: {
-    // Calibrated to Rwanda moto market: 7.4 km · ~19 min ≈ 1,460 RWF
-    // fare = 500 + (km × 130) → round to nearest 10
-    baseFare: 500,
-    perKm: 130,
+    // RURA transport tariffs (effective 6 April 2026) adapted for GENDA moto cash:
+    // City of Kigali: 59.28 Frw / passenger / km · Intercity: 41.58 Frw / km
+    // Short trips (≤2 km, City of Kigali): flat 500 RWF only
+    // fare = max(500, km × rate) → round to nearest 10
+    baseFare: 0,
+    perKm: 59.28,
+    perKmIntercity: 41.58,
     perMinute: 0,
     minimumFare: 500,
+    shortTripKm: 2,
+    shortTripFare: 500,
     maxFare: 8000,
     maxBillableKm: 40,
     nightFeePercent: 5,

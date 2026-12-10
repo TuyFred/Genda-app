@@ -71,7 +71,8 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
     }catch(e){}
   }
   scrub();
-  setInterval(scrub,1500);
+  // One follow-up scrub after style load — avoid full DOM walk every 1.5s
+  setTimeout(scrub,2500);
 
   if(typeof maplibregl==='undefined'){
     document.body.innerHTML='<div style="padding:24px;font:600 14px system-ui;color:#1A3A6B">MapLibre failed to load. Check network.</div>';
@@ -95,6 +96,10 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
   var markers={};
   var userMarker=null;
   var ready=false;
+
+  function disarmTerrain(){
+    try{ if(typeof map.setTerrain==='function') map.setTerrain(null); }catch(e){}
+  }
 
   function applyGendaBlue(){
     try{
@@ -131,8 +136,8 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
         type:'line',
         source:'genda-routes',
         paint:{
-          'line-color':['get','color'],
-          'line-width':['get','width'],
+          'line-color':['coalesce',['get','color'],'#3B7DD8'],
+          'line-width':['coalesce',['get','width'],5],
           'line-opacity':0.95
         },
         layout:{'line-cap':'round','line-join':'round'}
@@ -180,6 +185,7 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
   }
 
   map.on('load',function(){
+    disarmTerrain();
     ready=true;
     applyGendaBlue();
     ensureRouteLayer();
@@ -197,6 +203,7 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
   });
 
   map.on('style.load',function(){
+    disarmTerrain();
     applyGendaBlue();
     ensureRouteLayer();
     if(!ready){
@@ -217,12 +224,22 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
       try{ map.resize(); }catch(e){}
     },
     setView:function(lat,lng,z,animate){
-      map.easeTo({center:[lng,lat],zoom:z||map.getZoom(),duration:animate?500:0});
+      var la=Number(lat), ln=Number(lng);
+      if(!isFinite(la)||!isFinite(ln)) return;
+      map.easeTo({center:[ln,la],zoom:z||map.getZoom(),duration:animate?500:0});
     },
     fit:function(points){
       if(!points||!points.length) return;
       var b=new maplibregl.LngLatBounds();
-      points.forEach(function(p){ b.extend([p.longitude,p.latitude]); });
+      var n=0;
+      points.forEach(function(p){
+        if(!p) return;
+        var la=Number(p.latitude), ln=Number(p.longitude);
+        if(!isFinite(la)||!isFinite(ln)) return;
+        b.extend([ln,la]);
+        n+=1;
+      });
+      if(!n) return;
       map.fitBounds(b,{padding:48,animate:true,maxZoom:17});
     },
     syncMarkers:function(list){
@@ -231,6 +248,7 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
         if(!m||!m.id||m.latitude==null||m.longitude==null) return;
         seen[m.id]=1;
         var ll=[Number(m.longitude),Number(m.latitude)];
+        if(!isFinite(ll[0])||!isFinite(ll[1])) return;
         if(markers[m.id]){
           markers[m.id].setLngLat(ll);
         }else{
@@ -280,7 +298,9 @@ html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#
         if(userMarker){ userMarker.remove(); userMarker=null; }
         return;
       }
-      var ll=[lng,lat];
+      var la=Number(lat), ln=Number(lng);
+      if(!isFinite(la)||!isFinite(ln)) return;
+      var ll=[ln,la];
       if(userMarker) userMarker.setLngLat(ll);
       else userMarker=new maplibregl.Marker({element:pinEl(null,null,'user'),anchor:'center'}).setLngLat(ll).addTo(map);
     }

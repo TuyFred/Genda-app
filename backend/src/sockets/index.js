@@ -110,6 +110,15 @@ function initSockets(io) {
       }
     });
 
+    // Passengers / book map join this room to receive On-duty rider pin moves (not full io.emit).
+    socket.on('join:nearby', () => {
+      if (!user) return;
+      socket.join('map:nearby');
+    });
+    socket.on('leave:nearby', () => {
+      socket.leave('map:nearby');
+    });
+
     socket.on('join:user', (userId) => {
       if (!user) return;
       if (Number(userId) === Number(user.id) || ['admin', 'manager'].includes(user.role)) {
@@ -124,10 +133,12 @@ function initSockets(io) {
         const lng = Number(payload?.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
         if (lat === 0 && lng === 0) return;
+        let isOnline = payload.is_online != null ? !!payload.is_online : undefined;
         if (user?.role === 'rider') {
-          const [me] = await query('SELECT id FROM riders WHERE user_id = ?', [user.id]);
+          const [me] = await query('SELECT id, is_online FROM riders WHERE user_id = ?', [user.id]);
           if (!me) return;
           riderId = me.id;
+          isOnline = Number(me.is_online) === 1;
         } else if (!user || !['admin', 'manager'].includes(user.role)) {
           return;
         }
@@ -135,7 +146,7 @@ function initSockets(io) {
 
         await updateRiderLocation(riderId, lat, lng);
 
-        let rideId = Number(payload?.ride_id);
+        let rideId = Number(payload?.ride_id) || null;
         if (rideId) {
           const [assigned] = await query(
             `SELECT id FROM rides
@@ -145,21 +156,34 @@ function initSockets(io) {
           );
           rideId = assigned?.id || null;
         }
+        if (!rideId) {
+          const [active] = await query(
+            `SELECT id FROM rides
+             WHERE rider_id = ?
+               AND status IN ('accepted', 'rider_arrived', 'in_progress')
+             ORDER BY id DESC LIMIT 1`,
+            [riderId]
+          );
+          rideId = active?.id || null;
+        }
 
         const data = {
           rider_id: riderId,
           lat,
           lng,
           ride_id: rideId,
-          is_online: payload.is_online != null ? !!payload.is_online : undefined,
+          is_online: isOnline,
           at: new Date().toISOString(),
         };
 
-        // Privacy: never broadcast live GPS to all sockets.
-        // Trip participants join ride:{id}; staff may join staff room.
+        // Trip room: booked passenger tracks rider until pickup + during trip
         if (rideId) {
           io.to(`ride:${rideId}`).emit('ride:location', data);
           io.to(`ride:${rideId}`).emit('rider:location', data);
+        }
+        // On-duty fleet: only clients that joined map:nearby (Home / Book)
+        if (isOnline) {
+          io.to('map:nearby').emit('rider:location', data);
         }
         io.to('staff').emit('rider:location', data);
       } catch (err) {

@@ -53,8 +53,8 @@ export default function LoginScreen({ navigation }) {
       if (focusedRef.current) {
         scrollInputIntoView(scrollRef, focusedRef.current, {
           keyboardHeight: h,
-          topGap: 20,
-          aboveKeyboard: 160,
+          topGap: 18,
+          aboveKeyboard: 240,
         });
       }
     });
@@ -69,8 +69,8 @@ export default function LoginScreen({ navigation }) {
     focusedRef.current = ref;
     scrollInputIntoView(scrollRef, ref, {
       keyboardHeight: kbHeight,
-      topGap: 20,
-      aboveKeyboard: 160,
+      topGap: 18,
+      aboveKeyboard: 240,
     });
   };
 

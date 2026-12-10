@@ -106,13 +106,36 @@ export default function HomeMapScreen({ navigation }) {
 
   useEffect(() => {
     const socket = getSocket();
+    const joinNearby = () => {
+      socket.emit('join:nearby');
+    };
+    joinNearby();
     const onLoc = (p) => {
       if (!p?.rider_id || p.lat == null || p.lng == null) return;
+      if (p.is_online === false) {
+        setRiders((prev) => prev.filter((r) => String(r.rider_id) !== String(p.rider_id)));
+        return;
+      }
       setRiders((prev) => {
         const idx = prev.findIndex((r) => String(r.rider_id) === String(p.rider_id));
-        if (idx < 0) return prev; // unknown until next nearby refresh
+        const onTrip = !!(p.on_trip || p.duty_status === 'on_trip');
+        if (idx < 0) {
+          return [
+            ...prev,
+            {
+              rider_id: p.rider_id,
+              current_lat: p.lat,
+              current_lng: p.lng,
+              full_name: p.full_name || p.name,
+              on_trip: onTrip,
+              bookable: !onTrip,
+              duty_status: onTrip ? 'on_trip' : 'available',
+              is_online: true,
+            },
+          ];
+        }
         const next = [...prev];
-        next[idx] = { ...next[idx], current_lat: p.lat, current_lng: p.lng };
+        next[idx] = { ...next[idx], current_lat: p.lat, current_lng: p.lng, is_online: true };
         return next;
       });
     };
@@ -128,21 +151,26 @@ export default function HomeMapScreen({ navigation }) {
       }
       refreshNearby();
     };
+    const onConnect = () => {
+      joinNearby();
+      refreshNearby();
+    };
     socket.on('rider:location', onLoc);
     socket.on('rider:status', onStatus);
-    socket.on('connect', refreshNearby);
-    const interval = setInterval(refreshNearby, 15000);
+    socket.on('connect', onConnect);
+    const interval = setInterval(refreshNearby, 8000);
     return () => {
+      socket.emit('leave:nearby');
       socket.off('rider:location', onLoc);
       socket.off('rider:status', onStatus);
-      socket.off('connect', refreshNearby);
+      socket.off('connect', onConnect);
       clearInterval(interval);
     };
   }, []);
 
   const loadRiders = async (lat, lng, motoType) => {
     try {
-      const { data } = await riderApi.nearby(lat, lng, motoType, 80);
+      const { data } = await riderApi.nearby(lat, lng, motoType, 250);
       const payload = data.data || {};
       setRiders(payload.riders || []);
       setNearbyHint(
@@ -152,7 +180,9 @@ export default function HomeMapScreen({ navigation }) {
             : '')
       );
     } catch (err) {
-      console.log('nearby error', err?.message);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.log('nearby error', err?.message);
+      }
       setNearbyHint('');
     }
   };
@@ -203,24 +233,34 @@ export default function HomeMapScreen({ navigation }) {
         {riders
           .filter(
             (r) =>
-              Number.isFinite(Number(r.current_lat)) && Number.isFinite(Number(r.current_lng))
+              r.current_lat != null &&
+              r.current_lng != null &&
+              Number.isFinite(Number(r.current_lat)) &&
+              Number.isFinite(Number(r.current_lng))
           )
-          .slice(0, 20)
-          .map((r) => (
-          <Marker
-            key={r.rider_id}
-            coordinate={{
-              latitude: Number(r.current_lat),
-              longitude: Number(r.current_lng),
-            }}
-            title={r.full_name}
-            description={`${r.plate_number || ''} · ${r.moto_type || ''}`}
-            pinColor="#22C55E"
-            kind="rider"
-            label="▶"
-            tracksViewChanges={false}
-          />
-        ))}
+          .slice(0, 24)
+          .map((r) => {
+            const busy = !!r.on_trip || r.duty_status === 'on_trip';
+            return (
+              <Marker
+                key={r.rider_id}
+                coordinate={{
+                  latitude: Number(r.current_lat),
+                  longitude: Number(r.current_lng),
+                }}
+                title={r.full_name}
+                description={
+                  busy
+                    ? t('riderOnTrip') || 'On trip'
+                    : `${t('riderOnlineFree') || 'Online'} · ${r.plate_number || ''}`
+                }
+                pinColor={busy ? '#D97706' : '#16A34A'}
+                kind="rider"
+                label={busy ? '…' : '▶'}
+                tracksViewChanges={false}
+              />
+            );
+          })}
         <PoiLayer places={nearby} onSelect={setMapPoi} />
         {chosen ? (
           <Marker
@@ -303,7 +343,7 @@ export default function HomeMapScreen({ navigation }) {
           <>
             <Text style={[styles.sheetTitle, isDesktop && styles.sheetTitleDesktop]}>
               {riders.length
-                ? `${riders.length} ${t('motorsNearby')}`
+                ? `${riders.filter((r) => !r.on_trip).length} ${t('riderOnlineFree') || 'online'} · ${riders.filter((r) => r.on_trip).length} ${t('riderOnTrip') || 'on trip'}`
                 : t('noMotors')}
             </Text>
             {!riders.length && !!nearbyHint ? (
@@ -315,31 +355,56 @@ export default function HomeMapScreen({ navigation }) {
               horizontal={!isDesktop}
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={isDesktop ? styles.listDesktop : undefined}
-              renderItem={({ item, index }) => (
-                <TouchableOpacity
-                  style={[
-                    styles.riderCard,
-                    index === 0 && styles.riderCardFirst,
-                    isDesktop && styles.riderCardDesktop,
-                  ]}
-                  onPress={() =>
-                    navigation.navigate('BookRide', {
-                      preselectedRider: item,
-                      pickup: location,
-                    })
-                  }
-                >
-                  {index === 0 && <Text style={styles.badge}>{t('arrivesFirst')}</Text>}
-                  <Text style={styles.riderName}>{item.full_name}</Text>
-                  <Text style={styles.riderMeta}>
-                    {[item.moto_type, item.plate_number, item.color, item.brand]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </Text>
-                  <Text style={styles.riderEta}>{t('riderMinutesAway', { n: minutesFromSeconds(item.etaSeconds) })}</Text>
-                  <Text style={styles.riderDist}>{item.distanceKm} km · ★ {item.rating_avg}</Text>
-                </TouchableOpacity>
-              )}
+              renderItem={({ item, index }) => {
+                const busy = !!item.on_trip || item.duty_status === 'on_trip';
+                const freeBefore = riders
+                  .slice(0, index)
+                  .filter((r) => !r.on_trip && r.duty_status !== 'on_trip').length;
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.riderCard,
+                      !busy && freeBefore === 0 && styles.riderCardFirst,
+                      busy && styles.riderCardBusy,
+                      isDesktop && styles.riderCardDesktop,
+                    ]}
+                    onPress={() => {
+                      if (busy) return;
+                      navigation.navigate('BookRide', {
+                        preselectedRider: item,
+                        pickup: location,
+                      });
+                    }}
+                    activeOpacity={busy ? 1 : 0.88}
+                  >
+                    <Text style={[styles.badge, busy && styles.badgeBusy]}>
+                      {busy
+                        ? t('riderOnTrip') || 'On trip'
+                        : freeBefore === 0
+                          ? t('arrivesFirst')
+                          : t('riderOnlineFree') || 'Online'}
+                    </Text>
+                    <Text style={styles.riderName}>{item.full_name}</Text>
+                    <Text style={styles.riderMeta}>
+                      {[item.moto_type, item.plate_number, item.color, item.brand]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                    {!busy ? (
+                      <Text style={styles.riderEta}>
+                        {t('riderMinutesAway', { n: minutesFromSeconds(item.etaSeconds) })}
+                      </Text>
+                    ) : (
+                      <Text style={styles.riderBusyMeta}>
+                        {t('riderBusyHint') || 'Busy with a passenger'}
+                      </Text>
+                    )}
+                    <Text style={styles.riderDist}>
+                      {item.distanceKm} km · ★ {item.rating_avg}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              }}
               ListEmptyComponent={<Text style={styles.empty}>{t('tryAgainWiden')}</Text>}
             />
             <View style={styles.actions}>
@@ -503,6 +568,13 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     marginTop: -4,
   },
+  riderCardBusy: {
+    borderColor: 'rgba(217,119,6,0.45)',
+    backgroundColor: '#FFFBEB',
+    opacity: 0.95,
+  },
+  badgeBusy: { backgroundColor: '#FDE68A', color: '#92400E' },
+  riderBusyMeta: { color: '#D97706', fontSize: 12, fontWeight: '700', marginTop: 4 },
   riderCard: {
     width: 160,
     backgroundColor: Colors.background,

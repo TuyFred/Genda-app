@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+﻿import React, { useEffect } from 'react';
 import { View, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
@@ -16,8 +16,10 @@ import ErrorBoundary from './src/components/ErrorBoundary';
 import { Colors } from './src/constants/brand';
 import { injectWebStyles } from './src/web/injectWebStyles';
 import { applyTextScaling } from './src/utils/textScale';
+import { installWebA11yGuards } from './src/utils/webA11y';
 
 applyTextScaling();
+installWebA11yGuards();
 
 const ICON_FONTS = {
   'FontAwesome5Free-Regular': require('@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/FontAwesome5_Regular.ttf'),

@@ -188,9 +188,12 @@ export async function watchPhoneGps(onChange, opts = {}) {
 
 export function regionFromCoords(coords, delta = 0.008) {
   if (!coords) return null;
+  const latitude = Number(coords.latitude ?? coords.lat);
+  const longitude = Number(coords.longitude ?? coords.lng);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
   return {
-    latitude: coords.latitude,
-    longitude: coords.longitude,
+    latitude,
+    longitude,
     latitudeDelta: delta,
     longitudeDelta: delta,
   };

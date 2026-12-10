@@ -29,7 +29,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { useRideEvent } from '../context/RideEventContext';
 import { ensurePhoneGps, watchPhoneGps, regionFromCoords } from '../utils/gps';
-import { openGoogleMapsRoute } from '../utils/navigation';
+import { isFiniteCoord, toLatLng } from '../utils/safeCoords';
 import TripRoutePopup from '../components/TripRoutePopup';
 import TripStatusStepper from '../components/TripStatusStepper';
 import { haversineKm } from '../utils/fare';
@@ -126,6 +126,8 @@ export default function TrackRideScreen({ route, navigation }) {
   const [choosingAnother, setChoosingAnother] = useState(false);
   const [showAcceptedHero, setShowAcceptedHero] = useState(true);
   const [followRider, setFollowRider] = useState(!viewOnly);
+  /** In-app GENDA map navigation (never opens Google/external maps). */
+  const [inAppNav, setInAppNav] = useState(false);
   const [gpsReady, setGpsReady] = useState(false);
   const [gpsBusy, setGpsBusy] = useState(false);
   const locWatchRef = useRef(null);
@@ -205,7 +207,7 @@ export default function TrackRideScreen({ route, navigation }) {
         setGpsReady(false);
       }
 
-      // After 10 min timeout (or decline), server clears rider_id — show choose-another screen
+      // After 2 min timeout (or decline), server clears rider_id — show choose-another screen
       if (r.status === 'requested' && !r.rider_id) {
         const status = String(r.offer_status || '');
         if (status === 'expired' || status === 'declined') {
@@ -232,30 +234,20 @@ export default function TrackRideScreen({ route, navigation }) {
         arrivedPrompted.current = true;
         setAskLived(false);
       }
-      if (r.rider_lat) {
-        setRiderLoc({
-          latitude: Number(r.rider_lat),
-          longitude: Number(r.rider_lng),
-        });
-      }
-      if (r.passenger_lat) {
-        setPassengerLoc({
-          latitude: Number(r.passenger_lat),
-          longitude: Number(r.passenger_lng),
-        });
-      }
+      const riderPin = toLatLng(r.rider_lat, r.rider_lng);
+      if (riderPin) setRiderLoc(riderPin);
+      const passengerPin = toLatLng(r.passenger_lat, r.passenger_lng);
+      if (passengerPin) setPassengerLoc(passengerPin);
       const saved = normalizeRouteCoords(r.route_coordinates);
       if (saved.length > 1) {
         setRouteCoords(saved);
-      } else if (
-        Number.isFinite(Number(r.pickup_lat)) &&
-        Number.isFinite(Number(r.dropoff_lat))
-      ) {
-        // History / trips without saved polyline — load real road geometry
-        await loadRoute(
-          { latitude: Number(r.pickup_lat), longitude: Number(r.pickup_lng) },
-          { latitude: Number(r.dropoff_lat), longitude: Number(r.dropoff_lng) }
-        );
+      } else {
+        const fromPin = toLatLng(r.pickup_lat, r.pickup_lng);
+        const toPin = toLatLng(r.dropoff_lat, r.dropoff_lng);
+        if (fromPin && toPin) {
+          // History / trips without saved polyline — load real road geometry
+          await loadRoute(fromPin, toPin);
+        }
       }
     } catch (err) {
       Alert.alert(t('error'), err?.response?.data?.message || err.message);
@@ -265,26 +257,29 @@ export default function TrackRideScreen({ route, navigation }) {
   useEffect(() => {
     load();
     const socket = getSocket();
-    socket.emit('join:ride', rideId);
+    const joinRideRoom = () => {
+      socket.emit('join:ride', rideId);
+    };
+    joinRideRoom();
 
     const onRideLocation = (payload) => {
-      if (String(payload.ride_id) === String(rideId)) {
-        setRiderLoc({ latitude: Number(payload.lat), longitude: Number(payload.lng) });
-      }
+      if (String(payload.ride_id) !== String(rideId)) return;
+      const loc = toLatLng(payload.lat, payload.lng);
+      if (loc) setRiderLoc(loc);
     };
     const onRiderLocation = (payload) => {
       const current = rideRef.current;
       const matchRide = payload.ride_id && String(payload.ride_id) === String(rideId);
       const matchRider =
         current?.rider_id && String(payload.rider_id) === String(current.rider_id);
-      if (matchRide || matchRider) {
-        setRiderLoc({ latitude: Number(payload.lat), longitude: Number(payload.lng) });
-      }
+      if (!(matchRide || matchRider)) return;
+      const loc = toLatLng(payload.lat, payload.lng);
+      if (loc) setRiderLoc(loc);
     };
     const onPassengerLocation = (payload) => {
-      if (String(payload.ride_id) === String(rideId)) {
-        setPassengerLoc({ latitude: Number(payload.lat), longitude: Number(payload.lng) });
-      }
+      if (String(payload.ride_id) !== String(rideId)) return;
+      const loc = toLatLng(payload.lat, payload.lng);
+      if (loc) setPassengerLoc(loc);
     };
     const onRideUpdated = (updated) => {
       if (String(updated.id) === String(rideId)) {
@@ -355,7 +350,9 @@ export default function TrackRideScreen({ route, navigation }) {
     socket.on('ride:updated', onRideUpdated);
     socket.on('ride:offer_declined', onOfferDeclined);
     socket.on('ride:offer_expired', onOfferExpired);
-    const interval = setInterval(load, 2500);
+    socket.on('connect', joinRideRoom);
+    // Sockets push live updates; poll only as backup (was 2s — overloaded cPanel/HTTP2)
+    const interval = setInterval(load, 8000);
     const startLiveGps = async () => {
       const gate = await ensurePhoneGps();
       if (!gate.ok) {
@@ -423,6 +420,7 @@ export default function TrackRideScreen({ route, navigation }) {
       socket.off('ride:updated', onRideUpdated);
       socket.off('ride:offer_declined', onOfferDeclined);
       socket.off('ride:offer_expired', onOfferExpired);
+      socket.off('connect', joinRideRoom);
       clearInterval(interval);
       startLiveGpsRef.current = null;
       if (locWatchRef.current) {
@@ -524,6 +522,8 @@ export default function TrackRideScreen({ route, navigation }) {
   useEffect(() => {
     if (!ride || ride.status !== 'requested') return undefined;
     const socket = getSocket();
+    const joinNearby = () => socket.emit('join:nearby');
+    joinNearby();
     const onLoc = (p) => {
       if (!p?.rider_id || p.lat == null) return;
       setNearbyRiders((prev) => {
@@ -535,31 +535,73 @@ export default function TrackRideScreen({ route, navigation }) {
       });
     };
     socket.on('rider:location', onLoc);
-    return () => socket.off('rider:location', onLoc);
+    socket.on('connect', joinNearby);
+    return () => {
+      socket.emit('leave:nearby');
+      socket.off('rider:location', onLoc);
+      socket.off('connect', joinNearby);
+    };
   }, [ride?.status, ride?.pickup_lat]);
 
   // After accept, open the live map quickly so tracking feels immediate
   useEffect(() => {
     if (!showAcceptedHero || ride?.status !== 'accepted' || !isTripPassenger) return undefined;
-    const id = setTimeout(() => setShowAcceptedHero(false), 2800);
+    const id = setTimeout(() => setShowAcceptedHero(false), 1200);
     return () => clearTimeout(id);
   }, [showAcceptedHero, ride?.status, isTripPassenger]);
 
-  // Smooth camera follow on the live rider
+  const followCamAt = useRef(0);
+  // Smooth camera: passenger follows moto; rider follows next stop / own GPS on GENDA map
   useEffect(() => {
-    if (!followRider || !isActive || !riderLoc || !mapRef.current?.animateToRegion) return;
+    if (!followRider || !isActive || !mapRef.current?.animateToRegion) return;
     if (showAcceptedHero && isTripPassenger) return;
-    const region = regionFromCoords(riderLoc, STREET_DELTA * 0.85);
-    if (region) {
-      mapRef.current.animateToRegion(region, 700);
+    const now = Date.now();
+    if (now - followCamAt.current < 3500) return;
+    followCamAt.current = now;
+    const toPickup = ['requested', 'accepted', 'rider_arrived'].includes(ride?.status);
+    const stop = toPickup
+      ? passengerLoc ||
+        (Number.isFinite(Number(ride?.pickup_lat))
+          ? { latitude: Number(ride.pickup_lat), longitude: Number(ride.pickup_lng) }
+          : null)
+      : Number.isFinite(Number(ride?.dropoff_lat))
+        ? { latitude: Number(ride.dropoff_lat), longitude: Number(ride.dropoff_lng) }
+        : null;
+    if (isRider) {
+      if (inAppNav && stop && (myLoc || riderLoc)) {
+        const points = [myLoc || riderLoc, stop, passengerLoc].filter(
+          (p) => Number.isFinite(p?.latitude) && Number.isFinite(p?.longitude)
+        );
+        if (points.length > 1 && mapRef.current.fitToCoordinates) {
+          mapRef.current.fitToCoordinates(points, {
+            edgePadding: { top: 100, right: 48, bottom: 260, left: 48 },
+            animated: true,
+          });
+          return;
+        }
+      }
+      const cam = myLoc || riderLoc || stop;
+      const region = regionFromCoords(cam, STREET_DELTA * 0.85);
+      if (region) mapRef.current.animateToRegion(region, 700);
+      return;
     }
+    // Passenger: follow the moto pin
+    const region = regionFromCoords(riderLoc || stop, STREET_DELTA * 0.85);
+    if (region) mapRef.current.animateToRegion(region, 700);
   }, [
     followRider,
+    inAppNav,
     isActive,
+    isRider,
     riderLoc?.latitude,
     riderLoc?.longitude,
-    showAcceptedHero,
+    myLoc?.latitude,
+    myLoc?.longitude,
+    passengerLoc?.latitude,
     ride?.status,
+    ride?.pickup_lat,
+    ride?.dropoff_lat,
+    showAcceptedHero,
   ]);
 
   const sendOffer = async (rider) => {
@@ -738,18 +780,8 @@ export default function TrackRideScreen({ route, navigation }) {
     }
   };
 
-  const pickup = ride
-    ? {
-        latitude: Number(ride.pickup_lat),
-        longitude: Number(ride.pickup_lng),
-      }
-    : null;
-  const drop = ride
-    ? {
-        latitude: Number(ride.dropoff_lat),
-        longitude: Number(ride.dropoff_lng),
-      }
-    : null;
+  const pickup = toLatLng(ride?.pickup_lat, ride?.pickup_lng);
+  const drop = toLatLng(ride?.dropoff_lat, ride?.dropoff_lng);
   const headingToPickup = ['requested', 'accepted', 'rider_arrived'].includes(ride?.status);
   const nextStop = ride
     ? headingToPickup
@@ -987,18 +1019,21 @@ export default function TrackRideScreen({ route, navigation }) {
               ? `${ride.distance_km} km`
               : null
         }
-        offerSecondsLeft={offerCountdown ?? 600}
+        offerSecondsLeft={offerCountdown ?? 120}
         offerTotalSeconds={
           ride.offer_expires_at && ride.created_at
             ? Math.max(
                 60,
-                Math.round(
-                  (new Date(ride.offer_expires_at).getTime() -
-                    new Date(ride.created_at).getTime()) /
-                    1000
+                Math.min(
+                  180,
+                  Math.round(
+                    (new Date(ride.offer_expires_at).getTime() -
+                      new Date(ride.created_at).getTime()) /
+                      1000
+                  )
                 )
               )
-            : 600
+            : 120
         }
         fare={ride.estimated_price ?? fare}
         onCancel={cancelTrip}
@@ -1044,21 +1079,24 @@ export default function TrackRideScreen({ route, navigation }) {
     }
   };
 
-  const openTripNavigation = async () => {
+  const openTripNavigation = () => {
     const from = mover || myLoc || pickup;
     const to = nextStop;
     if (!to || !Number.isFinite(Number(to.latitude)) || !Number.isFinite(Number(to.longitude))) {
       showToast?.(t('missingPlaces'), 'error');
       return;
     }
-    // Keep GENDA map focused on the live route first
+    // Stay inside GENDA map — never open Google Maps / external apps
+    setInAppNav(true);
+    setFollowRider(true);
+    setShowAcceptedHero(false);
     try {
-      const points = [from, to, pickup, drop].filter(
+      const points = [from, to, pickup, drop, riderLoc, passengerLoc].filter(
         (p) => Number.isFinite(p?.latitude) && Number.isFinite(p?.longitude)
       );
       if (points.length > 1 && mapRef.current?.fitToCoordinates) {
         mapRef.current.fitToCoordinates(points, {
-          edgePadding: { top: 80, right: 48, bottom: 220, left: 48 },
+          edgePadding: { top: 90, right: 48, bottom: 260, left: 48 },
           animated: true,
         });
       } else {
@@ -1068,16 +1106,13 @@ export default function TrackRideScreen({ route, navigation }) {
     } catch {
       /* ignore map focus failures */
     }
-    const label = headingToPickup ? ride.pickup_address : ride.dropoff_address;
-    const opened = await openGoogleMapsRoute(
-      from?.latitude,
-      from?.longitude,
-      to.latitude,
-      to.longitude,
-      label || (headingToPickup ? t('pickup') : t('destination'))
-    );
-    if (!opened) {
-      showToast?.(t('couldNotOpenMaps') || 'Could not open maps', 'error');
+    if (isRider) {
+      showToast?.(
+        headingToPickup ? t('trackingPassengerOnMap') : t('trackingDestinationOnMap'),
+        'success'
+      );
+    } else {
+      showToast?.(t('trackingMotoOnMap'), 'success');
     }
   };
 
@@ -1181,31 +1216,45 @@ export default function TrackRideScreen({ route, navigation }) {
       <MapView
         ref={mapRef}
         style={styles.mapFill}
-        initialRegion={{ ...pickup, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }}
+        initialRegion={
+          pickup
+            ? { ...pickup, latitudeDelta: STREET_DELTA, longitudeDelta: STREET_DELTA }
+            : {
+                latitude: -1.9441,
+                longitude: 30.0619,
+                latitudeDelta: STREET_DELTA,
+                longitudeDelta: STREET_DELTA,
+              }
+        }
         showsUserLocation={gpsReady}
         followsUserLocation={gpsReady && followRider && !isRider}
         onPanDrag={() => {
           if (followRider) setFollowRider(false);
+          if (inAppNav) setInAppNav(false);
         }}
       >
         <PoiLayer places={nearby} onSelect={setSelectedPoi} />
-        <Marker
-          coordinate={pickup}
-          title={t('pickup')}
-          description={ride.pickup_address || t('pickup')}
-          pinColor={MapColors.pickup}
-          kind="pickup"
-          label="A"
-        />
-        <Marker
-          coordinate={drop}
-          title={t('destination')}
-          description={ride.dropoff_address || t('destination')}
-          pinColor={MapColors.dropoff}
-          kind="drop"
-          label="B"
-        />
-        {passengerLoc ? (
+        {pickup ? (
+          <Marker
+            coordinate={pickup}
+            title={t('pickup')}
+            description={ride.pickup_address || t('pickup')}
+            pinColor={MapColors.pickup}
+            kind="pickup"
+            label="A"
+          />
+        ) : null}
+        {drop ? (
+          <Marker
+            coordinate={drop}
+            title={t('destination')}
+            description={ride.dropoff_address || t('destination')}
+            pinColor={MapColors.dropoff}
+            kind="drop"
+            label="B"
+          />
+        ) : null}
+        {isFiniteCoord(passengerLoc?.latitude, passengerLoc?.longitude) ? (
           <Marker
             coordinate={passengerLoc}
             title={isRider ? t('passengerLive') : t('myGps')}
@@ -1216,7 +1265,7 @@ export default function TrackRideScreen({ route, navigation }) {
             tracksViewChanges
           />
         ) : null}
-        {riderLoc ? (
+        {isFiniteCoord(riderLoc?.latitude, riderLoc?.longitude) ? (
           <Marker
             coordinate={riderLoc}
             title={isRider ? t('myGps') : t('riderLive')}
@@ -1232,10 +1281,7 @@ export default function TrackRideScreen({ route, navigation }) {
         !ride.rider_id &&
         nearbyRiders.length
           ? nearbyRiders
-              .filter(
-                (r) =>
-                  Number.isFinite(Number(r.current_lat)) && Number.isFinite(Number(r.current_lng))
-              )
+              .filter((r) => isFiniteCoord(r.current_lat, r.current_lng))
               .slice(0, 12)
               .map((r) => (
                 <Marker
@@ -1339,13 +1385,24 @@ export default function TrackRideScreen({ route, navigation }) {
       {['accepted', 'rider_arrived', 'in_progress'].includes(ride.status) ? (
         <View style={[styles.trackFabs, { bottom: isDesktop ? 28 : '58%' }]}>
           <TouchableOpacity
-            style={[styles.trackFab, followRider && styles.trackFabOn]}
-            onPress={() => setFollowRider((v) => !v)}
+            style={[styles.trackFab, (followRider || inAppNav) && styles.trackFabOn]}
+            onPress={() => {
+              setFollowRider((v) => !v);
+              setInAppNav((v) => !v);
+            }}
             activeOpacity={0.9}
           >
-            <FontAwesome5 name="location-arrow" size={14} color={followRider ? '#fff' : Colors.primary} />
-            <Text style={[styles.trackFabText, followRider && styles.trackFabTextOn]}>
-              {t('followRider')}
+            <FontAwesome5
+              name="location-arrow"
+              size={14}
+              color={followRider || inAppNav ? '#fff' : Colors.primary}
+            />
+            <Text style={[styles.trackFabText, (followRider || inAppNav) && styles.trackFabTextOn]}>
+              {isRider
+                ? headingToPickup
+                  ? t('navigatePassenger')
+                  : t('navigateDestination')
+                : t('followRider')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -1468,10 +1525,10 @@ export default function TrackRideScreen({ route, navigation }) {
               </Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.riderMockName}>{ride.passenger_name || t('passenger')}</Text>
-              {ride.passenger_phone ? (
-                <Text style={styles.riderMockMeta}>{ride.passenger_phone}</Text>
-              ) : null}
+              <Text style={styles.riderMockName}>
+                {t('viewPassenger')}: {ride.passenger_name || t('passenger')}
+              </Text>
+              <Text style={styles.riderMockMeta}>{t('passengerViewOnly')}</Text>
             </View>
             {ride.passenger_phone ? (
               <TouchableOpacity
@@ -1479,6 +1536,7 @@ export default function TrackRideScreen({ route, navigation }) {
                 onPress={() =>
                   Linking.openURL(`tel:${String(ride.passenger_phone).replace(/\s/g, '')}`)
                 }
+                accessibilityLabel={t('callPassenger')}
               >
                 <FontAwesome5 name="phone" size={14} color="#fff" solid />
               </TouchableOpacity>
@@ -1614,13 +1672,17 @@ export default function TrackRideScreen({ route, navigation }) {
           </View>
         ) : null}
         {isActive && nextStop && (
-          <TouchableOpacity style={styles.nav} onPress={openTripNavigation} activeOpacity={0.9}>
+          <TouchableOpacity
+            style={[styles.nav, inAppNav && { backgroundColor: '#16A34A' }]}
+            onPress={openTripNavigation}
+            activeOpacity={0.9}
+          >
             <Text style={styles.navText}>
               {isRider
                 ? headingToPickup
-                  ? t('navigateToPickup')
-                  : t('navigateToDrop')
-                : t('navigateDestination') || t('followTrip')}
+                  ? t('navigatePassenger')
+                  : t('navigateDestination')
+                : t('navigateDestination') || t('followOnGendaMap')}
             </Text>
           </TouchableOpacity>
         )}

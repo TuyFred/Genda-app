@@ -10,9 +10,9 @@ const { GPS_FRESH_MINUTES } = require('../constants/riderPresence');
 const { haversineKm, formatPhoneDisplay } = require('../utils/helpers');
 
 /** Minutes a single rider has to accept/decline before we try another. */
-const RIDER_OFFER_TIMEOUT_MS = 10 * 60 * 1000;
+const RIDER_OFFER_TIMEOUT_MS = 2 * 60 * 1000;
 /** Overall search window from first book (extended on each new offer). */
-const SEARCH_TIMEOUT_MS = 40 * 60 * 1000;
+const SEARCH_TIMEOUT_MS = 20 * 60 * 1000;
 
 const offerTimers = new Map();
 const searchTimers = new Map();
@@ -94,8 +94,10 @@ async function emitTargetedOffer(io, ride, preferredRiderId) {
 }
 
 async function isRiderOfferable(riderId, excludeRideId) {
+  // Must match assertRiderAvailable / findNearbyRiders (force-duty + GPS refresh).
   const [rider] = await query(
-    `SELECT r.id, r.user_id, r.is_online, r.is_verified, r.subscription_expires_at, r.admin_free_access,
+    `SELECT r.id, r.user_id, r.is_online, r.is_verified, r.admin_force_duty,
+            r.subscription_expires_at, r.admin_free_access,
             r.subscription_status, r.current_lat, r.current_lng, r.last_location_at,
             v.id AS vehicle_id,
             (
@@ -103,7 +105,8 @@ async function isRiderOfferable(riderId, excludeRideId) {
               AND r.last_location_at >= DATE_SUB(NOW(), INTERVAL ? MINUTE)
             ) AS gps_fresh,
             (
-              IFNULL(r.admin_free_access, 0) = 1
+              IFNULL(r.admin_force_duty, 0) = 1
+              OR IFNULL(r.admin_free_access, 0) = 1
               OR (
                 r.subscription_expires_at IS NOT NULL
                 AND r.subscription_expires_at >= NOW()
@@ -121,15 +124,25 @@ async function isRiderOfferable(riderId, excludeRideId) {
   if (!rider) return { ok: false };
   const status = String(rider.subscription_status || '').toLowerCase();
   if (status === 'blocked' || !Number(rider.sub_ok)) return { ok: false };
+  const forceDuty = Number(rider.admin_force_duty) === 1;
+  const verifiedOrForced = Number(rider.is_verified) === 1 || forceDuty;
   if (
     Number(rider.is_online) !== 1 ||
-    Number(rider.is_verified) !== 1 ||
+    !verifiedOrForced ||
     !rider.vehicle_id ||
     rider.current_lat == null ||
-    rider.current_lng == null ||
-    !Number(rider.gps_fresh)
+    rider.current_lng == null
   ) {
     return { ok: false };
+  }
+  if (!Number(rider.gps_fresh)) {
+    if (forceDuty || Number(rider.is_online) === 1) {
+      await query('UPDATE riders SET last_location_at = NOW() WHERE id = ?', [riderId]).catch(
+        () => {}
+      );
+    } else {
+      return { ok: false };
+    }
   }
   const [busy] = await query(
     `SELECT id FROM rides

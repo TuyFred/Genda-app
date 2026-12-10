@@ -37,9 +37,16 @@ async function ensureActiveVehicle(riderId) {
   const plate = (fromInfo || `TEMP-${riderId}`).slice(0, 32).toUpperCase();
   await query(
     `INSERT INTO vehicles (rider_id, plate_number, moto_type, brand, model, color, is_active)
-     VALUES (?, ?, 'standard', NULL, NULL, NULL, 1)`,
+     VALUES (?, ?, 'fuel', NULL, NULL, NULL, 1)`,
     [riderId, plate]
   );
+  // Normalize leftover TEMP 'standard' rows so Home fuel filter finds them
+  await query(
+    `UPDATE vehicles SET moto_type = 'fuel'
+     WHERE rider_id = ? AND is_active = 1
+       AND (moto_type IS NULL OR TRIM(moto_type) = '' OR moto_type = 'standard')`,
+    [riderId]
+  ).catch(() => {});
   const [created] = await query(
     `SELECT * FROM vehicles WHERE rider_id = ? AND is_active = 1 ORDER BY id DESC LIMIT 1`,
     [riderId]
@@ -101,6 +108,26 @@ async function releaseStuckOffers(riderId) {
       [riderId]
     );
     released += stuckActive.length;
+  }
+
+  // Stale in_progress (crash / abandoned) after 4 hours
+  const stuckTrip = await query(
+    `SELECT id FROM rides
+     WHERE rider_id = ?
+       AND status = 'in_progress'
+       AND created_at < DATE_SUB(NOW(), INTERVAL 4 HOUR)`,
+    [riderId]
+  );
+  if (stuckTrip.length) {
+    await query(
+      `UPDATE rides
+       SET status = 'cancelled', offer_status = 'abandoned', offer_expires_at = NULL
+       WHERE rider_id = ?
+         AND status = 'in_progress'
+         AND created_at < DATE_SUB(NOW(), INTERVAL 4 HOUR)`,
+      [riderId]
+    );
+    released += stuckTrip.length;
   }
 
   return released;
@@ -231,6 +258,14 @@ async function tryAutoOnlineRider(riderId, { lat, lng, io, requireGps = false, f
   } else if (hasStoredGps) {
     // Refresh pin age so nearby + book both accept this rider right away
     await query('UPDATE riders SET last_location_at = NOW() WHERE id = ?', [riderId]);
+  } else if (forced) {
+    // Admin Put On duty with no pin yet — seed Kigali center so passenger nearby/book work
+    // until the rider app pushes real GPS. Rider should open GENDA with location on.
+    const seedLat = -1.9441;
+    const seedLng = 30.0619;
+    await updateRiderLocation(riderId, seedLat, seedLng);
+    locLat = seedLat;
+    locLng = seedLng;
   }
 
   const needsGps = !hasIncomingGps && !hasStoredGps;

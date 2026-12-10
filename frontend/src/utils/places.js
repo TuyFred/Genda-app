@@ -6,17 +6,28 @@ import { mapsApi } from '../services/api';
  */
 export const RWANDA_PLACES = [
   { name: 'Kigali Convention Centre', area: 'Kigali', sector: 'Kimihurura', latitude: -1.9545, longitude: 30.0936 },
+  { name: 'Kigali Heights', area: 'Kigali', sector: 'Kimihurura', latitude: -1.9538, longitude: 30.0928 },
+  { name: 'MTN Centre', area: 'Kigali', sector: 'Nyarutarama', latitude: -1.9448, longitude: 30.0985 },
+  { name: 'CHUK', area: 'Kigali', sector: 'Nyarugenge', latitude: -1.9578, longitude: 30.0602 },
+  { name: 'King Faisal Hospital', area: 'Kigali', sector: 'Kacyiru', latitude: -1.9442, longitude: 30.0928 },
+  { name: 'Amahoro Stadium', area: 'Kigali', sector: 'Remera', latitude: -1.9528, longitude: 30.1125 },
+  { name: 'BK Arena', area: 'Kigali', sector: 'Remera', latitude: -1.9548, longitude: 30.1142 },
+  { name: 'Kigali Genocide Memorial', area: 'Kigali', sector: 'Gisozi', latitude: -1.9312, longitude: 30.0598 },
+  { name: 'Kimironko Market', area: 'Kigali', sector: 'Kimironko', latitude: -1.9375, longitude: 30.1318 },
   { name: 'Kimironko', area: 'Kigali', sector: 'Kimironko', latitude: -1.9368, longitude: 30.1305 },
   { name: 'Remera', area: 'Kigali', sector: 'Remera', latitude: -1.9570, longitude: 30.1120 },
   { name: 'Kacyiru', area: 'Kigali', sector: 'Kacyiru', latitude: -1.9440, longitude: 30.0920 },
   { name: 'Nyarutarama', area: 'Kigali', sector: 'Remera', latitude: -1.9320, longitude: 30.1125 },
   { name: 'Gisozi', area: 'Kigali', sector: 'Gisozi', latitude: -1.9205, longitude: 30.0870 },
   { name: 'Nyabugogo', area: 'Kigali', sector: 'Muhima', latitude: -1.9395, longitude: 30.0445 },
+  { name: 'Nyabugogo Bus Park', area: 'Kigali', sector: 'Muhima', latitude: -1.9402, longitude: 30.0438 },
   { name: 'Nyamirambo', area: 'Kigali', sector: 'Nyamirambo', latitude: -1.9805, longitude: 30.0440 },
   { name: 'Kicukiro', area: 'Kigali', sector: 'Kicukiro', latitude: -1.9820, longitude: 30.1010 },
   { name: 'Kanombe', area: 'Kigali', sector: 'Kanombe', latitude: -1.9685, longitude: 30.1420 },
   { name: 'Kigali International Airport', area: 'Kigali', sector: 'Kanombe', latitude: -1.9686, longitude: 30.1395 },
+  { name: 'Airport', area: 'Kigali', sector: 'Kanombe', latitude: -1.9686, longitude: 30.1395 },
   { name: 'Downtown Kigali', area: 'Kigali', sector: 'Nyarugenge', latitude: -1.9536, longitude: 30.0605 },
+  { name: 'Kigali City Centre', area: 'Kigali', sector: 'Nyarugenge', latitude: -1.9536, longitude: 30.0605 },
   { name: 'Muhima', area: 'Kigali', sector: 'Muhima', latitude: -1.9450, longitude: 30.0550 },
   { name: 'Gikondo', area: 'Kigali', sector: 'Gikondo', latitude: -1.9750, longitude: 30.0750 },
   { name: 'Kimisagara', area: 'Kigali', sector: 'Kimisagara', latitude: -1.9600, longitude: 30.0400 },
@@ -26,6 +37,9 @@ export const RWANDA_PLACES = [
   { name: 'Kabeza', area: 'Kigali', sector: 'Kanombe', latitude: -1.9700, longitude: 30.1300 },
   { name: 'Kabuga', area: 'Kigali', sector: 'Ndera', latitude: -1.9450, longitude: 30.1650 },
   { name: 'Masaka', area: 'Kigali', sector: 'Masaka', latitude: -2.0000, longitude: 30.1500 },
+  { name: 'Ndera', area: 'Kigali', sector: 'Ndera', latitude: -1.9400, longitude: 30.1700 },
+  { name: 'Kimihurura', area: 'Kigali', sector: 'Kimihurura', latitude: -1.9555, longitude: 30.0950 },
+  { name: 'Kigali Car Free Zone', area: 'Kigali', sector: 'Nyarugenge', latitude: -1.9548, longitude: 30.0618 },
   { name: 'Musanze', area: 'Northern', sector: 'Muhoza', latitude: -1.4990, longitude: 29.6350 },
   { name: 'Ruhengeri', area: 'Northern', sector: 'Muhoza', latitude: -1.4998, longitude: 29.6340 },
   { name: 'Rubavu', area: 'Western', sector: 'Gisenyi', latitude: -1.7020, longitude: 29.2560 },
@@ -49,40 +63,57 @@ export const RWANDA_PLACES = [
   { name: 'Byumba', area: 'Northern', sector: 'Byumba', latitude: -1.5760, longitude: 30.0670 },
 ];
 
+function placeMatchScore(p, q) {
+  const name = p.name.toLowerCase();
+  const sector = String(p.sector || '').toLowerCase();
+  const area = String(p.area || '').toLowerCase();
+  if (name === q) return 100;
+  if (name.startsWith(q)) return 85;
+  if (name.includes(q)) return 70;
+  if (sector.startsWith(q) || sector.includes(q)) return 50;
+  if (area.includes(q)) return 30;
+  if (q.includes(name) && name.length >= 3) return 40;
+  return 0;
+}
+
 export function searchPlaces(query) {
   // Support labels like "Kimironko · Kimironko / Kigali"
   const raw = String(query || '').trim().toLowerCase();
   const q = raw.split('·')[0].split(',')[0].split('/')[0].trim();
   if (!q || q.length < 2) return [];
-  return RWANDA_PLACES.filter((p) => {
-    const name = p.name.toLowerCase();
-    const sector = p.sector.toLowerCase();
-    const area = p.area.toLowerCase();
-    return (
-      name.includes(q) ||
-      q.includes(name) ||
-      sector.includes(q) ||
-      area.includes(q) ||
-      raw.includes(name)
-    );
-  }).slice(0, 10);
+  return RWANDA_PLACES.map((p) => ({ p, score: placeMatchScore(p, q) }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 10)
+    .map((x) => x.p);
+}
+
+/** Instant local Rwanda hits — use while waiting for live Photon/Nominatim. */
+export function localAutocomplete(query) {
+  return searchPlaces(query).map((p) => ({
+    ...p,
+    description: `${p.name} · ${p.sector} / ${p.area}`,
+    source: 'local',
+  }));
 }
 
 /**
- * Place search via backend (OpenStreetMap) and local Rwanda list.
+ * Place search via backend (Photon + Nominatim) and local Rwanda list.
+ * Local results first so typing never feels empty on slow networks.
  */
 export async function autocompletePlaces(query, bias) {
   const q = String(query || '').trim();
   if (q.length < 2) return [];
 
-  const local = searchPlaces(q).map((p) => ({
-    ...p,
-    description: `${p.name} · ${p.sector} / ${p.area}`,
-    source: 'local',
-  }));
+  const local = localAutocomplete(q);
+  const biasLat = Number(bias?.lat ?? bias?.latitude);
+  const biasLng = Number(bias?.lng ?? bias?.longitude);
 
   try {
-    const { data } = await mapsApi.autocomplete(q, bias);
+    const { data } = await mapsApi.autocomplete(q, {
+      latitude: Number.isFinite(biasLat) ? biasLat : -1.9536,
+      longitude: Number.isFinite(biasLng) ? biasLng : 30.0605,
+    });
     const predictions = data?.data?.predictions || [];
     if (predictions.length) {
       const remote = predictions.map((p) => ({
@@ -93,13 +124,34 @@ export async function autocompletePlaces(query, bias) {
         description: p.description,
         latitude: p.latitude,
         longitude: p.longitude,
-        source: 'osm',
+        source: p.source || 'osm',
       }));
-      const seen = new Set(remote.map((g) => g.name.toLowerCase()));
-      return [
-        ...remote,
-        ...local.filter((l) => !seen.has(String(l.name).toLowerCase())),
-      ].slice(0, 12);
+      const seen = new Set();
+      const merged = [];
+      // Local landmarks first (instant + trusted pins), then live Photon/Nominatim
+      for (const item of [...local, ...remote]) {
+        const key = String(item.name || '').toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        merged.push(item);
+      }
+      const needle = q.toLowerCase();
+      return merged
+        .sort((a, b) => {
+          const as = placeMatchScore(
+            { name: a.name, sector: a.sector, area: a.area },
+            needle
+          );
+          const bs = placeMatchScore(
+            { name: b.name, sector: b.sector, area: b.area },
+            needle
+          );
+          if (bs !== as) return bs - as;
+          if (a.source === 'local' && b.source !== 'local') return -1;
+          if (b.source === 'local' && a.source !== 'local') return 1;
+          return 0;
+        })
+        .slice(0, 12);
     }
   } catch {
     /* use local */

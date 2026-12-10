@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../context/AuthContext';
@@ -10,10 +10,9 @@ import { riderIsOnline } from '../utils/riderDuty';
 import { ACTIVE_RIDE_KEY, RIDER_LOCATION_TASK } from '../tasks/riderLocationTask';
 
 /**
- * Sends the rider's real phone GPS.
- * - Online (or on an active trip): frequent GPS so passengers track them.
- * - Offline: slower pings so admin still sees last known location.
- * Going On/Off duty is ONLY via the duty switch (no auto-online).
+ * Continuous rider GPS while On duty or on an active trip.
+ * - Pushes to API + socket so passengers can track until pickup / trip end.
+ * - Rider Duty map shows the same phone GPS pin.
  */
 export default function RiderLocationTracker() {
   const { user, rider, setRider } = useAuth();
@@ -22,6 +21,7 @@ export default function RiderLocationTracker() {
   const riderIdRef = useRef(rider?.id);
   const onlineRef = useRef(false);
   const lastCoordsRef = useRef(null);
+  const [activeRideId, setActiveRideId] = useState(null);
   riderIdRef.current = rider?.id;
   onlineRef.current = riderIsOnline(rider);
 
@@ -35,9 +35,12 @@ export default function RiderLocationTracker() {
         socket.emit('rider:setOnlineRoom', true);
         const c = lastCoordsRef.current;
         if (c) {
-          // Re-assert online room + refresh pin after reconnect (does not force online if kicked)
           riderApi
-            .updateLocation({ lat: c.latitude, lng: c.longitude })
+            .updateLocation({
+              lat: c.latitude,
+              lng: c.longitude,
+              ride_id: rideIdRef.current || undefined,
+            })
             .catch(() => {});
         }
       }
@@ -59,9 +62,7 @@ export default function RiderLocationTracker() {
               last_location_at:
                 payload.is_online && hasCoords
                   ? new Date().toISOString()
-                  : payload.is_online
-                    ? r.last_location_at
-                    : r.last_location_at,
+                  : r.last_location_at,
             }
           : r
       );
@@ -69,7 +70,13 @@ export default function RiderLocationTracker() {
         socket.emit('rider:setOnlineRoom', true);
         const c = lastCoordsRef.current;
         if (c) {
-          riderApi.updateLocation({ lat: c.latitude, lng: c.longitude }).catch(() => {});
+          riderApi
+            .updateLocation({
+              lat: c.latitude,
+              lng: c.longitude,
+              ride_id: rideIdRef.current || undefined,
+            })
+            .catch(() => {});
         }
       } else {
         socket.emit('rider:setOnlineRoom', false);
@@ -80,6 +87,7 @@ export default function RiderLocationTracker() {
       const id = payload?.id || payload?.ride_id;
       if (!id) return;
       rideIdRef.current = id;
+      setActiveRideId(id);
       await AsyncStorage.setItem(ACTIVE_RIDE_KEY, String(id));
     };
     const onUpdated = async (payload) => {
@@ -88,10 +96,12 @@ export default function RiderLocationTracker() {
       if (['completed', 'cancelled', 'no_rider'].includes(payload.status)) {
         if (!id || String(id) === String(rideIdRef.current)) {
           rideIdRef.current = null;
+          setActiveRideId(null);
           await AsyncStorage.removeItem(ACTIVE_RIDE_KEY);
         }
       } else if (id) {
         rideIdRef.current = id;
+        setActiveRideId(id);
         await AsyncStorage.setItem(ACTIVE_RIDE_KEY, String(id));
       }
     };
@@ -110,6 +120,7 @@ export default function RiderLocationTracker() {
           ['requested', 'accepted', 'rider_arrived', 'in_progress'].includes(r.status)
         );
         rideIdRef.current = active?.id || null;
+        setActiveRideId(active?.id || null);
         if (active?.id) await AsyncStorage.setItem(ACTIVE_RIDE_KEY, String(active.id));
         else await AsyncStorage.removeItem(ACTIVE_RIDE_KEY);
       })
@@ -127,10 +138,8 @@ export default function RiderLocationTracker() {
 
   useEffect(() => {
     let cancelled = false;
-    const isOnline = riderIsOnline(rider) || !!rideIdRef.current;
-    // GPS only while on duty or on an active trip — stop after trip if rider goes offline
-    const shouldTrack =
-      user?.role === 'rider' && !!rider?.id && (riderIsOnline(rider) || !!rideIdRef.current);
+    const onDutyOrTrip = riderIsOnline(rider) || !!activeRideId;
+    const shouldTrack = user?.role === 'rider' && !!rider?.id && onDutyOrTrip;
 
     const stopForegroundWatch = () => {
       if (watchRef.current) {
@@ -148,15 +157,32 @@ export default function RiderLocationTracker() {
       }
     };
 
+    const lastPushAt = { t: 0 };
     const pushLocation = async (coords) => {
       const riderId = riderIdRef.current;
       if (!riderId || !coords) return;
       lastCoordsRef.current = coords;
+      const now = Date.now();
+      // Cap HTTP/socket GPS writes (was every ~2.5s) — still live for trip track
+      const minGap = rideIdRef.current ? 3000 : 5000;
+      if (now - lastPushAt.t < minGap) return;
+      lastPushAt.t = now;
+      const lat = Number(coords.latitude);
+      const lng = Number(coords.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const speed =
+        coords.speed != null && Number.isFinite(Number(coords.speed))
+          ? Number(coords.speed) * 3.6
+          : undefined;
+      const heading =
+        coords.heading != null && Number.isFinite(Number(coords.heading))
+          ? Number(coords.heading)
+          : undefined;
       const payload = {
-        lat: coords.latitude,
-        lng: coords.longitude,
-        speed_kmh: (coords.speed || 0) * 3.6,
-        heading: coords.heading,
+        lat,
+        lng,
+        ...(speed != null ? { speed_kmh: speed } : {}),
+        ...(heading != null ? { heading } : {}),
       };
       if (rideIdRef.current) payload.ride_id = rideIdRef.current;
       try {
@@ -196,35 +222,34 @@ export default function RiderLocationTracker() {
           if (!cancelled) await pushLocation(coords);
         },
         {
-          accuracy: isOnline ? Location.Accuracy.High : Location.Accuracy.Balanced,
-          timeInterval: isOnline ? 3000 : 25000,
-          distanceInterval: isOnline ? 8 : 60,
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 4000,
+          distanceInterval: 10,
         }
       );
 
+      // Native: keep a foreground-service GPS stream while On duty / on trip
+      // so passengers still track when GENDA is minimized (notification shown).
+      if (Platform.OS === 'web') return;
       try {
-        if (!isOnline) {
-          await stopBackground();
-          return;
-        }
         const already = await Location.hasStartedLocationUpdatesAsync(RIDER_LOCATION_TASK);
         if (!already && !cancelled) {
           await Location.startLocationUpdatesAsync(RIDER_LOCATION_TASK, {
             accuracy: Location.Accuracy.High,
-            timeInterval: 5000,
-            distanceInterval: 8,
-            deferredUpdatesInterval: 5000,
+            timeInterval: 4000,
+            distanceInterval: 6,
+            deferredUpdatesInterval: 4000,
             pausesUpdatesAutomatically: false,
             showsBackgroundLocationIndicator: true,
             foregroundService: {
               notificationTitle: 'GENDA',
-              notificationBody: 'On duty — live GPS is sharing your location with passengers.',
+              notificationBody: 'Live GPS on — passengers can track your moto.',
               notificationColor: '#0A2A6B',
             },
           });
         }
       } catch {
-        /* Expo Go: foreground watch still sends GPS */
+        /* Expo Go / web: foreground watch still sends GPS */
       }
     };
 
@@ -238,7 +263,7 @@ export default function RiderLocationTracker() {
       stopForegroundWatch();
       sub.remove();
     };
-  }, [user?.role, rider?.id, rider?.is_online]);
+  }, [user?.role, rider?.id, rider?.is_online, activeRideId]);
 
   return null;
 }

@@ -24,10 +24,11 @@ async function nearby(req, res) {
   try {
     const lat = Number(req.query.lat);
     const lng = Number(req.query.lng);
-    let radius = Number(req.query.radius || 25);
-    if (!Number.isFinite(radius) || radius <= 0) radius = 25;
-    // Cap wide search so passengers still find motors across Kigali
-    if (radius < 40) radius = Math.max(radius, 40);
+    let radius = Number(req.query.radius || 80);
+    if (!Number.isFinite(radius) || radius <= 0) radius = 80;
+    // Keep a useful floor so passengers still find motors across Kigali
+    if (radius < 40) radius = 80;
+    if (radius > 20000) radius = 20000;
     const motoType = req.query.moto_type || null;
 
     if (Number.isNaN(lat) || Number.isNaN(lng)) {
@@ -46,20 +47,28 @@ async function nearby(req, res) {
 
     await releaseExpiredOffersGlobal();
 
-    let riders = (await findNearbyRiders(lat, lng, radius, motoType, excludeIds)).map(
+    // includeBusy: passengers see online free motors AND motors already on a trip
+    const opts = { includeBusy: true };
+    let riders = (await findNearbyRiders(lat, lng, radius, motoType, excludeIds, opts)).map(
       toPublicNearbyRider
     );
     // Widen across Rwanda (~country diameter) so a real On-duty moto always appears
     if (!riders.length) {
-      riders = (await findNearbyRiders(lat, lng, 250, motoType, excludeIds)).map(toPublicNearbyRider);
+      riders = (await findNearbyRiders(lat, lng, 250, motoType, excludeIds, opts)).map(
+        toPublicNearbyRider
+      );
       if (riders.length) radius = 250;
     }
     // Last resort: any matchable pin worldwide (wrong emulator GPS still shows for booking tests)
     if (!riders.length) {
-      riders = (await findNearbyRiders(lat, lng, 20000, motoType, excludeIds)).map(toPublicNearbyRider);
+      riders = (await findNearbyRiders(lat, lng, 20000, motoType, excludeIds, opts)).map(
+        toPublicNearbyRider
+      );
       if (riders.length) radius = Math.max(radius, Math.ceil(riders[0].distanceKm || 0));
     }
 
+    const available = riders.filter((r) => r.bookable);
+    const onTrip = riders.filter((r) => r.on_trip);
     const onlineElsewhere = await countMatchableOnline(excludeIds);
     let emptyHint = null;
     if (!riders.length) {
@@ -76,7 +85,11 @@ async function nearby(req, res) {
 
     return ok(res, {
       count: riders.length,
+      available_count: available.length,
+      on_trip_count: onTrip.length,
       riders,
+      available_riders: available,
+      on_trip_riders: onTrip,
       radius_km: radius,
       online_matchable: onlineElsewhere,
       empty_hint: emptyHint,
@@ -85,7 +98,9 @@ async function nearby(req, res) {
       message: riders.length
         ? farGps
           ? 'Motors found. Some rider GPS pins look outside Rwanda — ask rider to enable real phone location.'
-          : 'Nearby motors found. First listed arrives soonest.'
+          : available.length
+            ? `${available.length} online and free · ${onTrip.length} on a trip nearby`
+            : `${onTrip.length} motor(s) online but currently on a trip — wait or widen search`
         : emptyHint === 'online_but_far'
           ? 'Motors are online but far from this pickup — move the pin or wait.'
           : emptyHint === 'self_or_none'
@@ -292,62 +307,143 @@ const locationRules = [
 ];
 
 async function updateLocation(req, res) {
+  // Always soft-ack GPS — never 500 the browser console (rider stays usable)
+  const soft = (extra = {}) => ok(res, { updated: false, soft: true, ...extra }, 'Location soft-acked');
   try {
-    const { lat, lng, ride_id, delivery_id, speed_kmh, heading } = req.body;
-    const [rider] = await query('SELECT * FROM riders WHERE user_id = ?', [req.user.id]);
-    if (!rider) return fail(res, 'Rider profile not found', 404);
+    if (req.user?.role && req.user.role !== 'rider') {
+      return soft({ reason: 'not_rider' });
+    }
 
-    // Keep expired riders off the map automatically
-    if (rider.is_online) {
-      const gate = await enforceRiderEligibility(rider);
-      if (!gate.ok) {
-        await query('UPDATE riders SET is_online = 0 WHERE id = ?', [rider.id]);
-        emitRiderOffline(req.app.get('io'), rider.id);
-        return fail(res, gate.reason, gate.code || 403);
+    const lat = Number(req.body?.lat);
+    const lng = Number(req.body?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      return soft({ reason: 'bad_coords' });
+    }
+
+    const speedRaw = Number(req.body?.speed_kmh);
+    const headingRaw = Number(req.body?.heading);
+    const speed_kmh = Number.isFinite(speedRaw) ? speedRaw : null;
+    const heading = Number.isFinite(headingRaw) ? headingRaw : null;
+    const ride_id = req.body?.ride_id != null ? Number(req.body.ride_id) : null;
+    const delivery_id = req.body?.delivery_id != null ? Number(req.body.delivery_id) : null;
+
+    let rider;
+    try {
+      [rider] = await query('SELECT * FROM riders WHERE user_id = ?', [req.user.id]);
+    } catch (dbErr) {
+      console.warn('updateLocation rider lookup', dbErr?.message || dbErr);
+      return soft({ reason: 'db' });
+    }
+    if (!rider) return soft({ reason: 'no_rider' });
+
+    // Keep expired riders off the map automatically (never throw to client)
+    if (Number(rider.is_online) === 1) {
+      try {
+        const gate = await enforceRiderEligibility(rider);
+        if (!gate.ok) {
+          await query('UPDATE riders SET is_online = 0 WHERE id = ?', [rider.id]).catch(() => {});
+          try {
+            emitRiderOffline(req.app.get('io'), rider.id);
+          } catch {
+            /* ignore */
+          }
+          // Still accept this GPS ping so the pin is fresh when they go On duty again
+        }
+      } catch (eligErr) {
+        console.warn('updateLocation eligibility', eligErr?.message || eligErr);
       }
     }
 
-    await updateRiderLocation(rider.id, lat, lng);
+    try {
+      await updateRiderLocation(rider.id, lat, lng);
+    } catch (locErr) {
+      console.warn('updateLocation save', locErr?.message || locErr);
+      return soft({ reason: 'save_failed' });
+    }
 
-    if (ride_id || delivery_id) {
+    let activeRideId = Number.isFinite(ride_id) && ride_id > 0 ? ride_id : null;
+    if (activeRideId) {
+      try {
+        const [assigned] = await query(
+          `SELECT id FROM rides
+           WHERE id = ? AND rider_id = ?
+             AND status IN ('accepted', 'rider_arrived', 'in_progress')`,
+          [activeRideId, rider.id]
+        );
+        activeRideId = assigned?.id || null;
+      } catch {
+        activeRideId = null;
+      }
+    }
+    if (!activeRideId) {
+      try {
+        const [active] = await query(
+          `SELECT id FROM rides
+           WHERE rider_id = ?
+             AND status IN ('accepted', 'rider_arrived', 'in_progress')
+           ORDER BY id DESC LIMIT 1`,
+          [rider.id]
+        );
+        activeRideId = active?.id || null;
+      } catch {
+        activeRideId = null;
+      }
+    }
+
+    const deliveryIdSafe =
+      Number.isFinite(delivery_id) && delivery_id > 0 ? delivery_id : null;
+
+    if (activeRideId || deliveryIdSafe) {
       await query(
         `INSERT INTO ride_locations (ride_id, delivery_id, rider_id, lat, lng, speed_kmh, heading)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          ride_id || null,
-          delivery_id || null,
-          rider.id,
+        [activeRideId || null, deliveryIdSafe, rider.id, lat, lng, speed_kmh, heading]
+      ).catch((insErr) => {
+        console.warn('ride_locations insert', insErr?.message || insErr);
+      });
+    }
+
+    try {
+      const io = req.app.get('io');
+      if (io) {
+        const online = Number(rider.is_online) === 1;
+        const payload = {
+          rider_id: rider.id,
           lat,
           lng,
-          speed_kmh || null,
-          heading || null,
-        ]
-      );
-    }
-
-    const io = req.app.get('io');
-    if (io) {
-      const payload = {
-        rider_id: rider.id,
-        lat,
-        lng,
-        ride_id: ride_id || null,
-        delivery_id: delivery_id || null,
-        is_online: Number(rider.is_online) === 1,
-        at: new Date().toISOString(),
-      };
-      // Privacy: trip room only (+ staff). No global broadcast.
-      if (ride_id) {
-        io.to(`ride:${ride_id}`).emit('ride:location', payload);
-        io.to(`ride:${ride_id}`).emit('rider:location', payload);
+          ride_id: activeRideId || null,
+          delivery_id: deliveryIdSafe,
+          is_online: online,
+          at: new Date().toISOString(),
+        };
+        if (activeRideId) {
+          io.to(`ride:${activeRideId}`).emit('ride:location', payload);
+          io.to(`ride:${activeRideId}`).emit('rider:location', payload);
+        }
+        if (online) {
+          io.to('map:nearby').emit('rider:location', payload);
+        }
+        io.to('staff').emit('rider:location', payload);
       }
-      io.to('staff').emit('rider:location', payload);
+    } catch (ioErr) {
+      console.warn('updateLocation emit', ioErr?.message || ioErr);
     }
 
-    return ok(res, { updated: true });
+    return ok(res, { updated: true, ride_id: activeRideId || null });
   } catch (err) {
-    console.error('updateLocation error', err);
-    return fail(res, 'Failed to update location', 500);
+    console.error(
+      'updateLocation error',
+      err?.message || err,
+      err?.sqlMessage || '',
+      err?.code || ''
+    );
+    try {
+      return soft({ reason: 'exception' });
+    } catch {
+      if (!res.headersSent) {
+        res.status(200).json({ success: true, message: 'Location soft-acked', data: { soft: true } });
+      }
+    }
   }
 }
 

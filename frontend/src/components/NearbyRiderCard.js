@@ -6,6 +6,7 @@ import { formatEtaLabel } from '../utils/eta';
 import { mediaUrl } from '../utils/media';
 
 const GREEN = '#16A34A';
+const AMBER = '#D97706';
 
 export default function NearbyRiderCard({
   rider,
@@ -17,6 +18,8 @@ export default function NearbyRiderCard({
 }) {
   const [avatarBroken, setAvatarBroken] = useState(false);
   if (!rider) return null;
+  const onTrip = !!rider.on_trip || rider.duty_status === 'on_trip' || rider.bookable === false;
+  const bookable = !onTrip && rider.bookable !== false;
   const moto = [rider.brand, rider.model].filter(Boolean).join(' ') || t('moto');
   const etaLabel = formatEtaLabel(rider.etaSeconds || 0, t);
   const dist =
@@ -26,19 +29,30 @@ export default function NearbyRiderCard({
 
   return (
     <TouchableOpacity
-      style={[styles.card, selected && styles.cardOn, compact && styles.cardCompact]}
-      onPress={() => onPress?.(rider)}
-      activeOpacity={0.88}
+      style={[
+        styles.card,
+        selected && bookable && styles.cardOn,
+        onTrip && styles.cardBusy,
+        compact && styles.cardCompact,
+      ]}
+      onPress={() => {
+        if (!bookable) return;
+        onPress?.(rider);
+      }}
+      activeOpacity={bookable ? 0.88 : 1}
+      disabled={!bookable}
     >
       {avatar ? (
         <Image
           source={{ uri: avatar }}
-          style={styles.avatar}
+          style={[styles.avatar, onTrip && styles.avatarBusy]}
           onError={() => setAvatarBroken(true)}
         />
       ) : (
-        <View style={[styles.avatar, styles.avatarFallback]}>
-          <Text style={styles.avatarLetter}>{(rider.full_name || '?').charAt(0)}</Text>
+        <View style={[styles.avatar, styles.avatarFallback, onTrip && styles.avatarBusy]}>
+          <Text style={[styles.avatarLetter, onTrip && styles.avatarLetterBusy]}>
+            {(rider.full_name || '?').charAt(0)}
+          </Text>
         </View>
       )}
       <View style={styles.body}>
@@ -46,19 +60,24 @@ export default function NearbyRiderCard({
           <Text style={styles.name} numberOfLines={1}>
             {rider.full_name}
           </Text>
-          <View style={styles.ratingPill}>
-            <FontAwesome5 name="star" solid size={10} color="#F59E0B" />
-            <Text style={styles.ratingText}>{Number(rider.rating_avg || 0).toFixed(1)}</Text>
-            {reviews > 0 ? <Text style={styles.reviewCount}>({reviews})</Text> : null}
+          <View style={[styles.statusPill, onTrip ? styles.statusBusy : styles.statusFree]}>
+            <View style={[styles.statusDot, onTrip ? styles.dotBusy : styles.dotFree]} />
+            <Text style={[styles.statusText, onTrip ? styles.statusTextBusy : styles.statusTextFree]}>
+              {onTrip ? t('riderOnTrip') || 'On trip' : t('riderOnlineFree') || 'Online'}
+            </Text>
           </View>
         </View>
         <View style={styles.metaRow}>
-          <View style={styles.etaPill}>
-            <FontAwesome5 name="clock" size={10} color={GREEN} />
-            <Text style={styles.etaText}>
-              {t('nearbyEtaLabel')} {etaLabel}
-            </Text>
-          </View>
+          {!onTrip ? (
+            <View style={styles.etaPill}>
+              <FontAwesome5 name="clock" size={10} color={GREEN} />
+              <Text style={styles.etaText}>
+                {t('nearbyEtaLabel')} {etaLabel}
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.busyHint}>{t('riderBusyHint') || 'Busy with a passenger'}</Text>
+          )}
           {dist ? (
             <Text style={styles.sub}>
               {' · '}
@@ -74,10 +93,17 @@ export default function NearbyRiderCard({
             {rider.plate_number ? ` · ${rider.plate_number}` : ''}
           </Text>
         </View>
+        <View style={styles.ratingRow}>
+          <FontAwesome5 name="star" solid size={10} color="#F59E0B" />
+          <Text style={styles.ratingText}>{Number(rider.rating_avg || 0).toFixed(1)}</Text>
+          {reviews > 0 ? <Text style={styles.reviewCount}>({reviews})</Text> : null}
+        </View>
       </View>
       <View style={styles.right}>
-        {fare != null ? <Text style={styles.fare}>{Number(fare).toLocaleString()} RWF</Text> : null}
-        {selected ? (
+        {fare != null && bookable ? (
+          <Text style={styles.fare}>{Number(fare).toLocaleString()} RWF</Text>
+        ) : null}
+        {selected && bookable ? (
           <View style={styles.check}>
             <FontAwesome5 name="check" size={10} color="#fff" />
           </View>
@@ -114,25 +140,45 @@ const styles = StyleSheet.create({
     borderColor: GREEN,
     backgroundColor: '#F0FDF4',
   },
+  cardBusy: {
+    borderColor: 'rgba(217,119,6,0.35)',
+    backgroundColor: '#FFFBEB',
+    opacity: 0.92,
+  },
   avatar: {
     width: 52,
     height: 52,
     borderRadius: 26,
     backgroundColor: '#DCFCE7',
   },
+  avatarBusy: { backgroundColor: '#FEF3C7' },
   avatarFallback: { alignItems: 'center', justifyContent: 'center' },
   avatarLetter: { fontWeight: '800', color: GREEN, fontSize: 18 },
+  avatarLetterBusy: { color: AMBER },
   body: { flex: 1, minWidth: 0 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   name: { fontWeight: '800', fontSize: 15, color: Colors.onSurface, flexShrink: 1 },
-  ratingPill: {
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  statusFree: { backgroundColor: '#DCFCE7' },
+  statusBusy: { backgroundColor: '#FDE68A' },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  dotFree: { backgroundColor: GREEN },
+  dotBusy: { backgroundColor: AMBER },
+  statusText: { fontSize: 10, fontWeight: '800' },
+  statusTextFree: { color: GREEN },
+  statusTextBusy: { color: AMBER },
+  ratingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: '#FFFBEB',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
+    marginTop: 3,
   },
   ratingText: { fontSize: 11, fontWeight: '800', color: Colors.onSurface },
   reviewCount: { fontSize: 10, fontWeight: '700', color: Colors.muted },
@@ -147,6 +193,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   etaText: { fontSize: 11, fontWeight: '800', color: GREEN },
+  busyHint: { fontSize: 11, fontWeight: '700', color: AMBER },
   motoRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
   sub: { fontSize: 12, color: Colors.muted, fontWeight: '600' },
   moto: { fontSize: 11, color: Colors.muted, flexShrink: 1 },

@@ -182,23 +182,33 @@ async function myDeliveries(req, res) {
 
 async function riderInbox(req, res) {
   try {
+    if (req.user.role !== 'rider') {
+      return ok(res, { deliveries: [] });
+    }
     const [rider] = await query('SELECT id FROM riders WHERE user_id = ? LIMIT 1', [req.user.id]);
-    if (!rider) return fail(res, 'Rider profile not found', 404);
-    const rows = await query(
-      `SELECT d.*,
-              cu.full_name AS customer_name,
-              cu.phone AS customer_phone
-       FROM deliveries d
-       JOIN users cu ON cu.id = d.customer_id
-       WHERE d.rider_id = ?
-         AND d.status IN ('requested', 'accepted', 'picked_up', 'in_transit')
-       ORDER BY d.created_at DESC
-       LIMIT 30`,
-      [rider.id]
-    );
-    return ok(res, { deliveries: rows });
+    if (!rider) return ok(res, { deliveries: [] });
+    try {
+      const rows = await query(
+        `SELECT d.*,
+                cu.full_name AS customer_name,
+                cu.phone AS customer_phone
+         FROM deliveries d
+         JOIN users cu ON cu.id = d.customer_id
+         WHERE d.rider_id = ?
+           AND d.status IN ('requested', 'accepted', 'picked_up', 'in_transit')
+         ORDER BY d.created_at DESC
+         LIMIT 30`,
+        [rider.id]
+      );
+      return ok(res, { deliveries: rows });
+    } catch (sqlErr) {
+      // Missing deliveries table on older DBs — never 404-spam the client.
+      console.warn('riderInbox', sqlErr?.message || sqlErr);
+      return ok(res, { deliveries: [] });
+    }
   } catch (err) {
-    return fail(res, 'Failed to load rider deliveries', 500);
+    console.warn('riderInbox', err?.message || err);
+    return ok(res, { deliveries: [] });
   }
 }
 

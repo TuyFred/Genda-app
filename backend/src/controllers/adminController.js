@@ -160,9 +160,12 @@ async function updatePricing(req, res) {
       return fail(res, 'Only admin or manager can update pricing', 403);
     }
     const {
-      base_fare = 500,
-      per_km = 130,
+      base_fare = 0,
+      per_km = 59.28,
+      per_km_intercity = 41.58,
       minimum_fare = 500,
+      short_trip_km = 2,
+      short_trip_fare = 500,
       night_fee_percent = 5,
       max_fare = 8000,
       night_start_hour = 1,
@@ -170,9 +173,12 @@ async function updatePricing(req, res) {
     } = req.body;
 
     const fair = {
-      base_fare: clampFareField(base_fare, FARE_LIMITS.baseFare, 500),
-      per_km: clampFareField(per_km, FARE_LIMITS.perKm, 130),
+      base_fare: clampFareField(base_fare, FARE_LIMITS.baseFare, 0),
+      per_km: clampFareField(per_km, FARE_LIMITS.perKm, 59.28),
+      per_km_intercity: clampFareField(per_km_intercity, FARE_LIMITS.perKm, 41.58),
       minimum_fare: clampFareField(minimum_fare, FARE_LIMITS.minimum, 500),
+      short_trip_km: clampFareField(short_trip_km, [0.5, 20], 2),
+      short_trip_fare: clampFareField(short_trip_fare, FARE_LIMITS.minimum, 500),
       night_fee_percent: clampFareField(night_fee_percent, FARE_LIMITS.night, 5),
       max_fare: clampFareField(max_fare, FARE_LIMITS.maxFare, 8000),
       night_start_hour: clampFareField(night_start_hour, FARE_LIMITS.nightHour, 1),
@@ -184,8 +190,8 @@ async function updatePricing(req, res) {
       await query(
         `INSERT INTO pricing_config
          (name, base_fare, per_km, per_minute, minimum_fare, max_fare, night_fee_percent,
-          night_start_hour, night_end_hour, is_active)
-         VALUES ('custom', ?, ?, 0, ?, ?, ?, ?, ?, 1)`,
+          night_start_hour, night_end_hour, per_km_intercity, short_trip_km, short_trip_fare, is_active)
+         VALUES ('custom', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
         [
           fair.base_fare,
           fair.per_km,
@@ -194,25 +200,52 @@ async function updatePricing(req, res) {
           fair.night_fee_percent,
           fair.night_start_hour,
           fair.night_end_hour,
+          fair.per_km_intercity,
+          fair.short_trip_km,
+          fair.short_trip_fare,
         ]
       );
     } catch {
-      await query(
-        `INSERT INTO pricing_config
-         (name, base_fare, per_km, per_minute, minimum_fare, max_fare, night_fee_percent, is_active)
-         VALUES ('custom', ?, ?, 0, ?, ?, ?, 1)`,
-        [fair.base_fare, fair.per_km, fair.minimum_fare, fair.max_fare, fair.night_fee_percent]
-      );
+      try {
+        await query(
+          `INSERT INTO pricing_config
+           (name, base_fare, per_km, per_minute, minimum_fare, max_fare, night_fee_percent,
+            night_start_hour, night_end_hour, is_active)
+           VALUES ('custom', ?, ?, 0, ?, ?, ?, ?, ?, 1)`,
+          [
+            fair.base_fare,
+            fair.per_km,
+            fair.minimum_fare,
+            fair.max_fare,
+            fair.night_fee_percent,
+            fair.night_start_hour,
+            fair.night_end_hour,
+          ]
+        );
+      } catch {
+        await query(
+          `INSERT INTO pricing_config
+           (name, base_fare, per_km, per_minute, minimum_fare, max_fare, night_fee_percent, is_active)
+           VALUES ('custom', ?, ?, 0, ?, ?, ?, 1)`,
+          [fair.base_fare, fair.per_km, fair.minimum_fare, fair.max_fare, fair.night_fee_percent]
+        );
+      }
     }
 
     const pricing = await loadPricingConfig();
-    const examples = [1, 2, 3, 5, 8, 10].map((km) => ({
+    const examples = [1, 2, 3, 5, 8, 10, 15].map((km) => ({
       km,
-      fare: computeFairFare(pricing, km).estimatedPrice,
+      fare: computeFairFare(pricing, km, { intercity: false }).estimatedPrice,
+      fare_intercity: computeFairFare(pricing, km, { intercity: true }).estimatedPrice,
     }));
 
-    return ok(res, { pricing, examples }, 'Pricing saved — fares update immediately');
+    return ok(
+      res,
+      { pricing, examples },
+      'Pricing saved — passenger fares use these rates immediately'
+    );
   } catch (err) {
+    console.error('updatePricing', err?.message || err);
     return fail(res, 'Failed to update pricing', 500);
   }
 }

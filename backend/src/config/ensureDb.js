@@ -78,30 +78,27 @@ async function ensureDb() {
   await addColumnIfMissing('pricing_config', 'max_fare', 'DECIMAL(10,2) NOT NULL DEFAULT 4000');
   await addColumnIfMissing('pricing_config', 'night_start_hour', 'INT NOT NULL DEFAULT 1');
   await addColumnIfMissing('pricing_config', 'night_end_hour', 'INT NOT NULL DEFAULT 5');
+  await addColumnIfMissing('pricing_config', 'per_km_intercity', 'DECIMAL(10,2) NULL DEFAULT 41.58');
+  await addColumnIfMissing('pricing_config', 'short_trip_km', 'DECIMAL(10,2) NULL DEFAULT 2');
+  await addColumnIfMissing('pricing_config', 'short_trip_fare', 'DECIMAL(10,2) NULL DEFAULT 500');
   const activePricing = await query('SELECT id, base_fare, per_km FROM pricing_config WHERE is_active = 1 LIMIT 1');
   if (!activePricing.length) {
+    // RURA City of Kigali 59.28 Frw/km (from 6 Apr 2026); short trips floored at 500 RWF
     await query(
       `INSERT INTO pricing_config
        (name, base_fare, per_km, per_minute, minimum_fare, max_fare, night_fee_percent, night_start_hour, night_end_hour, is_active)
-       VALUES ('default_kigali', 500, 130, 0, 500, 8000, 5, 1, 5, 1)`
+       VALUES ('rura_kigali_2026', 0, 59.28, 0, 500, 8000, 5, 1, 5, 1)`
     );
   } else {
-    // Migrate old flat per-km defaults → Kigali base + per-km (7.4 km ≈ 1,460 RWF)
+    // Soft-upgrade older GENDA / 117–130 Frw/km era → RURA April 2026 Kigali rate
     await query(
       `UPDATE pricing_config
-       SET base_fare = 500, per_km = 130, minimum_fare = 500, max_fare = GREATEST(IFNULL(max_fare, 4000), 8000)
-       WHERE is_active = 1
-         AND IFNULL(base_fare, 0) = 0
-         AND per_km IN (150, 200)`
-    );
-    // Soft upgrade previous passenger defaults → market reference 130/km (7.4 km ≈ 1,460 RWF)
-    await query(
-      `UPDATE pricing_config
-       SET base_fare = 500, per_km = 130, minimum_fare = 500,
-           max_fare = GREATEST(IFNULL(max_fare, 5000), 8000)
+       SET base_fare = 0, per_km = 59.28, minimum_fare = 500,
+           max_fare = GREATEST(IFNULL(max_fare, 4000), 8000),
+           name = CASE WHEN IFNULL(name, '') IN ('', 'default_kigali') THEN 'rura_kigali_2026' ELSE name END
        WHERE is_active = 1
          AND IFNULL(base_fare, 500) IN (0, 400, 500)
-         AND per_km IN (100, 120, 125)`
+         AND per_km IN (100, 117, 120, 125, 130, 150, 200)`
     );
   }
 

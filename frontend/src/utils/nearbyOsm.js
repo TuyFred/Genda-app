@@ -2,6 +2,11 @@ import { POI_KINDS } from '../constants/poiKinds';
 
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
 
+/** Global cooldown after Overpass 502/timeouts — stops console/network spam. */
+let overpassCooldownUntil = 0;
+let lastGoodPlaces = [];
+let lastGoodKey = '';
+
 function classifyPoi(tags = {}) {
   const amenity = String(tags.amenity || '').toLowerCase();
   const shop = String(tags.shop || '').toLowerCase();
@@ -43,7 +48,13 @@ export async function fetchNearbyFromOsm(lat, lng, radius = 1800) {
   const la = Number(lat);
   const ln = Number(lng);
   if (!Number.isFinite(la) || !Number.isFinite(ln)) return [];
-  const query = `[out:json][timeout:16];
+
+  const key = `${la.toFixed(3)},${ln.toFixed(3)}`;
+  if (Date.now() < overpassCooldownUntil) {
+    return lastGoodKey === key ? lastGoodPlaces : [];
+  }
+
+  const query = `[out:json][timeout:12];
 (
   nwr["amenity"~"^(hospital|clinic|doctors|pharmacy|place_of_worship|marketplace|fuel|school|college|university|bank|police|bus_station|restaurant|fast_food|cafe|hotel)$"](around:${Number(radius)},${la},${ln});
   nwr["shop"~"^(supermarket|mall|convenience|marketplace)$"](around:${Number(radius)},${la},${ln});
@@ -52,16 +63,25 @@ export async function fetchNearbyFromOsm(lat, lng, radius = 1800) {
   nwr["highway"="bus_stop"](around:${Number(radius)},${la},${ln});
   nwr["railway"="station"](around:${Number(radius)},${la},${ln});
 );
-out center 50;`;
+out center 40;`;
 
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), 14000) : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
   try {
-    const res = await fetch(`${OVERPASS}?data=${encodeURIComponent(query)}`, {
-      headers: { 'User-Agent': 'GENDA/1.1.7 (Rwanda mobility)' },
+    const res = await fetch(OVERPASS, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': 'GENDA/1.5.18 (Rwanda mobility)',
+      },
+      body: `data=${encodeURIComponent(query)}`,
       signal: ctrl?.signal,
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      // 502 / overload — cool down 2–3 minutes
+      overpassCooldownUntil = Date.now() + (res.status === 502 || res.status >= 500 ? 180000 : 60000);
+      return lastGoodKey === key ? lastGoodPlaces : [];
+    }
     const data = await res.json();
     const seen = new Set();
     const places = [];
@@ -71,12 +91,13 @@ out center 50;`;
       if (!kind) continue;
       const latitude = Number(el.lat ?? el.center?.lat);
       const longitude = Number(el.lon ?? el.center?.lng ?? el.center?.lon);
+      if (latitude == null || longitude == null) continue;
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
       const name = tags.name || tags['name:en'] || tags['name:fr'] || tags['name:rw'];
       if (!name) continue;
-      const key = `${kind}:${name.toLowerCase()}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const seenKey = `${kind}:${name.toLowerCase()}`;
+      if (seen.has(seenKey)) continue;
+      seen.add(seenKey);
       const meta = POI_KINDS[kind] || POI_KINDS.market;
       const street = [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' ');
       const cell = tags['addr:suburb'] || tags['addr:neighbourhood'] || '';
@@ -98,11 +119,14 @@ out center 50;`;
         summary: [street, cell, sector, district].filter(Boolean).join(' · ') || kind,
         label: [name, street, cell, sector, district].filter(Boolean).join(', '),
       });
-      if (places.length >= 48) break;
+      if (places.length >= 40) break;
     }
+    lastGoodPlaces = places;
+    lastGoodKey = key;
     return places;
   } catch {
-    return [];
+    overpassCooldownUntil = Date.now() + 120000;
+    return lastGoodKey === key ? lastGoodPlaces : [];
   } finally {
     if (timer) clearTimeout(timer);
   }
