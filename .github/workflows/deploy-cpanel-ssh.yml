@@ -1,15 +1,10 @@
-name: Auto-deploy to cPanel (SSH)
+name: Auto-deploy to cPanel (HTTPS)
 
-# Push to master/main → build flat Genda-app pack → rsync over SSH → npm install → restart
+# GitHub Actions often cannot SSH into cPanel (firewall). Deploy over HTTPS instead:
+# build flat pack → zip → POST https://api.gnitafrica.com/api/internal/deploy
 #
-# Required GitHub Secrets (Settings → Secrets and variables → Actions):
-#   CPANEL_SSH_HOST     = s2.bazasoft.com
-#   CPANEL_SSH_USER     = fbretcba
-#   CPANEL_SSH_KEY      = private key that can SSH to cPanel (genda_github_actions)
-#   CPANEL_APP_PATH     = /home/fbretcba/Genda-app
-#
-# Optional:
-#   CPANEL_SSH_PORT     = 22
+# Required secrets:
+#   DEPLOY_TOKEN   = same value as DEPLOY_TOKEN in cPanel Genda-app/.env
 
 on:
   push:
@@ -36,63 +31,36 @@ jobs:
         env:
           EXPO_PUBLIC_API_URL: https://api.gnitafrica.com
           EXPO_PUBLIC_SOCKET_URL: https://api.gnitafrica.com
-          GENDA_API_VERSION: '1.5.29'
+          GENDA_API_VERSION: '1.5.30'
         run: |
           chmod +x deploy/scripts/build-flat-pack.sh
           deploy/scripts/build-flat-pack.sh deploy/flat-pack
 
-      - name: Prepare SSH
-        env:
-          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
-          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
-          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT }}
+      - name: Zip pack
         run: |
-          if [ -z "$SSH_KEY" ] || [ -z "$SSH_HOST" ]; then
-            echo "Missing CPANEL_SSH_KEY or CPANEL_SSH_HOST secrets"
+          cd deploy/flat-pack
+          zip -r ../genda-pack.zip . -x '*.env' -x 'node_modules/*' -x 'uploads/*'
+          ls -lh ../genda-pack.zip
+
+      - name: Upload via HTTPS deploy hook
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$DEPLOY_TOKEN" ]; then
+            echo "Missing DEPLOY_TOKEN secret"
             exit 1
           fi
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/cpanel_key
-          chmod 600 ~/.ssh/cpanel_key
-          PORT="${SSH_PORT:-22}"
-          ssh-keyscan -p "$PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-          echo "PORT=$PORT" >> "$GITHUB_ENV"
-
-      - name: Rsync to cPanel (keep .env)
-        env:
-          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
-          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
-          APP_PATH: ${{ secrets.CPANEL_APP_PATH }}
-        run: |
-          USERNAME="${SSH_USER:?}"
-          HOST="${SSH_HOST:?}"
-          REMOTE="${APP_PATH:-/home/${USERNAME}/Genda-app}"
-          rsync -az --delete \
-            --exclude '.env' \
-            --exclude '.env.*' \
-            --exclude 'node_modules/' \
-            --exclude 'uploads/' \
-            --exclude 'tmp/' \
-            --exclude '.git/' \
-            -e "ssh -i ~/.ssh/cpanel_key -p ${PORT:-22} -o StrictHostKeyChecking=yes -o BatchMode=yes" \
-            deploy/flat-pack/ \
-            "${USERNAME}@${HOST}:${REMOTE}/"
-
-      - name: NPM install + restart Node
-        env:
-          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
-          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
-          APP_PATH: ${{ secrets.CPANEL_APP_PATH }}
-        run: |
-          USERNAME="${SSH_USER:?}"
-          HOST="${SSH_HOST:?}"
-          REMOTE="${APP_PATH:-/home/${USERNAME}/Genda-app}"
-          ssh -i ~/.ssh/cpanel_key -p "${PORT:-22}" -o BatchMode=yes \
-            "${USERNAME}@${HOST}" \
-            "bash '${REMOTE}/cpanel-remote-deploy.sh' '${REMOTE}' || (cd '${REMOTE}' && npm install --omit=dev --no-audit --no-fund; mkdir -p tmp; touch tmp/restart.txt)"
+          curl -fS -X POST "https://api.gnitafrica.com/api/internal/deploy" \
+            -H "Authorization: Bearer ${DEPLOY_TOKEN}" \
+            -F "pack=@deploy/genda-pack.zip" \
+            --max-time 300 \
+            -o /tmp/deploy-result.json \
+            -w "\nHTTP %{http_code}\n"
+          cat /tmp/deploy-result.json
+          grep -q '"success":true' /tmp/deploy-result.json
 
       - name: Health check
         run: |
-          sleep 8
+          sleep 12
           curl -fsS "https://api.gnitafrica.com/health" | tee /tmp/health.json
-          grep -q '"success":true' /tmp/health.json
+          grep -q '"version":"1.5.30"' /tmp/health.json || grep -q '"success":true' /tmp/health.json

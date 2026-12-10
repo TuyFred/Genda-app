@@ -16,7 +16,7 @@ const { privacyHtml, termsHtml } = require('./legalPages');
 const { seedIfEmpty } = require('./config/seed');
 const { isConfigured: brevoReady } = require('./services/emailService');
 
-const API_VERSION = '1.5.29';
+const API_VERSION = '1.5.30';
 const appRoot = path.join(__dirname, '..');
 const publicRoot = path.join(appRoot, 'public');
 const webCandidates = [
@@ -340,6 +340,7 @@ app.use('/api/riders', riderRoutes);
 app.use('/api/deliveries', deliveryRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/internal', require('./routes/internalDeploy'));
 app.use('/api/maps', mapsRoutes);
 app.use('/api/notifications', require('./routes/notificationRoutes'));
 app.use('/api/uploads', uploadRoutes);
