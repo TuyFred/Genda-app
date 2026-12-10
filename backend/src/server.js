@@ -16,7 +16,7 @@ const { privacyHtml, termsHtml } = require('./legalPages');
 const { seedIfEmpty } = require('./config/seed');
 const { isConfigured: brevoReady } = require('./services/emailService');
 
-const API_VERSION = '1.5.30';
+const API_VERSION = '1.5.31';
 const appRoot = path.join(__dirname, '..');
 const publicRoot = path.join(appRoot, 'public');
 const webCandidates = [
@@ -382,13 +382,25 @@ app.use((req, res, next) => {
   const file = resolvePublicFile(p);
   if (file) {
     const ext = path.extname(file).toLowerCase();
+    const base = path.basename(file).toLowerCase();
     if (WEB_MIME[ext]) res.type(WEB_MIME[ext]);
-    if (ext === '.html') {
+    // Flat genda-app.js is NOT content-hashed — never mark it immutable or browsers pin old builds.
+    const isFlatEntry =
+      base === 'genda-app.js' ||
+      base === 'index.html' ||
+      ext === '.html' ||
+      base === 'sw.js' ||
+      base === 'service-worker.js';
+    const looksContentHashed = /\.[a-f0-9]{8,}\.(js|css|map)$/i.test(base);
+    if (isFlatEntry || ext === '.html') {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
-    } else if (config.nodeEnv === 'production') {
-      // Hashed bundles are safe to cache; stale index.html was pinning old JS.
+    } else if (config.nodeEnv === 'production' && looksContentHashed) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else if (config.nodeEnv === 'production' && (ext === '.js' || ext === '.css')) {
+      res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
+    } else if (config.nodeEnv === 'production') {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
     }
     return res.sendFile(file, (err) => {
       if (err) {

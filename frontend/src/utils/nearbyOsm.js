@@ -54,7 +54,13 @@ export async function fetchNearbyFromOsm(lat, lng, radius = 1800) {
     return lastGoodKey === key ? lastGoodPlaces : [];
   }
 
-  const query = `[out:json][timeout:12];
+  // Prefer mirror first — public overpass-api.de often returns 502 under load.
+  const endpoints = [
+    'https://overpass.kumi.systems/api/interpreter',
+    OVERPASS,
+  ];
+
+  const query = `[out:json][timeout:8];
 (
   nwr["amenity"~"^(hospital|clinic|doctors|pharmacy|place_of_worship|marketplace|fuel|school|college|university|bank|police|bus_station|restaurant|fast_food|cafe|hotel)$"](around:${Number(radius)},${la},${ln});
   nwr["shop"~"^(supermarket|mall|convenience|marketplace)$"](around:${Number(radius)},${la},${ln});
@@ -66,20 +72,28 @@ export async function fetchNearbyFromOsm(lat, lng, radius = 1800) {
 out center 40;`;
 
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 9000) : null;
   try {
-    const res = await fetch(OVERPASS, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': 'GENDA/1.5.18 (Rwanda mobility)',
-      },
-      body: `data=${encodeURIComponent(query)}`,
-      signal: ctrl?.signal,
-    });
-    if (!res.ok) {
-      // 502 / overload — cool down 2–3 minutes
-      overpassCooldownUntil = Date.now() + (res.status === 502 || res.status >= 500 ? 180000 : 60000);
+    let res = null;
+    for (const url of endpoints) {
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'User-Agent': 'GENDA/1.5.31 (Rwanda mobility)',
+          },
+          body: `data=${encodeURIComponent(query)}`,
+          signal: ctrl?.signal,
+        });
+        if (res.ok) break;
+      } catch {
+        res = null;
+      }
+    }
+    if (!res || !res.ok) {
+      // 502 / overload — cool down 5 minutes so DevTools stays quiet
+      overpassCooldownUntil = Date.now() + 300000;
       return lastGoodKey === key ? lastGoodPlaces : [];
     }
     const data = await res.json();
@@ -125,7 +139,7 @@ out center 40;`;
     lastGoodKey = key;
     return places;
   } catch {
-    overpassCooldownUntil = Date.now() + 120000;
+    overpassCooldownUntil = Date.now() + 300000;
     return lastGoodKey === key ? lastGoodPlaces : [];
   } finally {
     if (timer) clearTimeout(timer);

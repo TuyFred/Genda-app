@@ -9,8 +9,9 @@ $backend = Join-Path $root 'backend'
 $staging = Join-Path $root 'deploy\UPLOAD-INTO-Genda-app'
 $zipPath = Join-Path $root 'deploy\UPLOAD-INTO-Genda-app.zip'
 $dist = Join-Path $frontend 'dist'
-$ver = '1.5.30'
+$ver = '1.5.31'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+$bust = "$ver-$stamp"
 
 Write-Output "=== 1) expo export --platform web ($ver) ==="
 Push-Location $frontend
@@ -75,7 +76,7 @@ $index = @"
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
     <div id="root"></div>
-    <script src="/genda-app.js?v=$ver" defer></script>
+    <script src="/genda-app.js?v=$bust" defer></script>
   </body>
 </html>
 "@
@@ -117,7 +118,7 @@ Do NOT leave a nested subfolder.
 
 After upload, hard-refresh the site (Ctrl+Shift+R).
 Health should show version $ver and index should load
-genda-app.js?v=$ver
+genda-app.js?v=$bust
 ========================================================
 '@ | Set-Content "$staging\UPLOAD-README.txt" -Encoding UTF8
 

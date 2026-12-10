@@ -12,8 +12,9 @@ if [[ "$OUT_ARG" = /* ]]; then
 else
   OUT="$ROOT/$OUT_ARG"
 fi
-VER="${GENDA_API_VERSION:-1.5.29}"
+VER="${GENDA_API_VERSION:-1.5.31}"
 STAMP="$(date +%Y%m%d-%H%M)"
+BUST="${VER}-${STAMP}"
 
 echo "[GENDA] build flat pack $VER → $OUT"
 rm -rf "$OUT"
@@ -75,7 +76,7 @@ ${CSS_LINKS}    <link rel="icon" href="/favicon.ico" />
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
     <div id="root"></div>
-    <script src="/genda-app.js?v=${VER}" defer></script>
+    <script src="/genda-app.js?v=${BUST}" defer></script>
   </body>
 </html>
 EOF
